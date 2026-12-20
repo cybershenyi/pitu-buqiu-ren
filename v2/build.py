@@ -28,7 +28,6 @@ change('<div class="fieldlist"><details open id="recommendedGroup"><summary>æŽ¨è
 change('<meta charset="utf-8">','<meta charset="utf-8"><script>'+(here/'editor/bridge.js').read_text(encoding='utf8')+'</script>')
 change('</body>','<style>'+(here/'editor/details.css').read_text(encoding='utf8')+'</style><script>'+(here/'editor/details.js').read_text(encoding='utf8')+'</script><script>'+(here/'editor/qa.js').read_text(encoding='utf8')+'</script></body>')
 change("if(!await restoreExitWorkspace())","if(window.__PITU_QA__||!await restoreExitWorkspace())")
-change("if(!docs.length&&!localStorage.getItem(dismissedStartupAssetsKey))","if(!docs.length&&(window.__PITU_QA__||!localStorage.getItem(dismissedStartupAssetsKey)))")
 change("card.draggable=true;","card.draggable=!!window.desktopFiles?.dragQuickExport;")
 change('d.mime=await sourceMime(file);let match;',"""d.mime=await sourceMime(file);let match;
     if(file.size<=33554432)try{d.lookup=await desktopFiles.inspect(await file.arrayBuffer());d.importHash=d.lookup.hash}catch(e){testEditor('inspect '+e.message)}

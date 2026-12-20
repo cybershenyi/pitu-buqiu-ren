@@ -547,7 +547,7 @@ async function boot(){
   ...samples.map(s=>loadImg(s.src)),document.fonts.load('400 100px glyphOppo'),
   ...faces.filter(f=>!f.weight).map(f=>document.fonts.load('100px '+f.id).catch(()=>{}))
  ])).then(()=>metricStore.clear());
- if(!docs.length&&!localStorage.getItem(dismissedStartupAssetsKey)){
+ if(STARTUP_TRAINING_DATA.length&&!docs.length&&!localStorage.getItem(dismissedStartupAssetsKey)){
   const files=STARTUP_TRAINING_DATA.map(({name,src})=>{
    const comma=src.indexOf(',');
    const mime=src.slice(5,src.indexOf(';')),body=src.slice(comma+1);
