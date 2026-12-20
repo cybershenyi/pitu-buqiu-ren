@@ -1,0 +1,71 @@
+.aiLaunch{display:none!important}
+.matchDetails{width:min(420px,75vw);font-size:14px;max-height:65vh;overflow:auto}
+.matchDetails dl{display:grid;grid-template-columns:auto 1fr;gap:11px 16px;margin:8px 0 20px}
+.matchDetails dd{margin:0;text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.matchDetails dt,.matchDetails p{opacity:.82}
+.matchDetails h3{font-size:14px;border-top:1px solid color-mix(in srgb,currentColor 20%,transparent);padding-top:15px;margin:0}
+.matchDetails ul{padding-left:20px;line-height:1.8}
+.matchDetails p{font-size:13px;line-height:1.6}
+
+body>footer{gap:10px;white-space:nowrap;position:relative;z-index:15}
+body>footer .titleQuick{zoom:1;min-height:0;padding:0 0 0 6px;background:none;border:0;border-left:1px solid var(--v-edge)}
+body>footer .titleQuick #viewPanel{top:auto;bottom:calc(100% + 8px);right:-50px}
+body>footer #foot,body>footer #usage{min-width:0;overflow:hidden;text-overflow:ellipsis}
+body>footer .footerRight,body>footer .titleQuick{flex:none}
+@media(max-width:1120px){body>footer>span:first-child{display:none}body>footer .footerRight{gap:5px}}
+#inspector select{
+ appearance:none;-webkit-appearance:none;box-shadow:none;padding-right:24px;
+ background-image:linear-gradient(45deg,transparent 49%,currentColor 51%),linear-gradient(135deg,currentColor 49%,transparent 51%)!important;
+ background-position:right 13px center,right 9px center!important;background-size:4px 4px!important;background-repeat:no-repeat!important;
+}
+#inspector select:enabled:hover{border-color:currentColor}
+#inspector select:focus-visible{outline:2px solid var(--v-focus);outline-offset:1px}
+#inspector select:disabled{opacity:.48}
+#boardRow .paper,#originalRow .paper{isolation:isolate;contain:layout size}
+.paper>img,.paper>canvas.overlay{position:absolute;inset:0;display:block;width:100%;height:100%;max-width:none;transition:none}
+
+/* One row for document actions, navigation remains available in the footer. */
+#center .canvashead[hidden],body:has(#library:not([hidden])) .menubar .viewActions{display:none!important}
+.menubar{grid-template-columns:minmax(max-content,1fr) auto minmax(max-content,1fr);gap:10px}
+.menubar .viewActions,.menubar .historyActions,.menubar .zoom{display:flex;align-items:center;gap:6px;white-space:nowrap}
+.menubar .zoom{gap:0}
+.menubar .viewActions .historyActions button{padding:0 9px;width:auto;display:inline-flex;gap:5px;align-items:center}
+.menubar .historyActions svg{width:16px;height:16px}
+#imageRename{padding:3px;width:24px;height:24px;border:0;background:transparent;color:var(--v-text)}
+.fontSwitch{display:flex}
+.fontSwitch .active,body:has(#projectHome:not([hidden])) .fontSwitch{display:none}
+.clockShuffle{z-index:2;cursor:pointer}
+.clockShuffle>*{pointer-events:none}
+#viewport,#originalViewport{overflow-anchor:none}
+@media(max-width:1350px){.menubar .brand small,.menubar .actions kbd{display:none}.menubar .actions button{padding:0 7px}}
+@media(max-width:1150px){.menubar .brand :is(.lights,.separator),.menubar .historyActions span{display:none}.menubar .viewActions .historyActions button{padding:0 6px}.menubar .brand strong{font-size:16px}}
+@media(max-width:980px){.menubar #appBrand,.menubar .actions .ico{display:none}.menubar .actions button{padding:0 4px}.menubar{padding:0 5px;gap:4px}}
+
+#assets .sidehead{padding:14px 2px 8px;gap:5px;white-space:nowrap}
+#assets .sidehead .textbtn{padding:3px 2px}
+#assets .sidehead h2{font-size:16px}
+#assets .sidehead #renameAssets{margin-left:auto}
+@media(max-width:1150px){
+ #assets .sidehead{display:grid;grid-template-columns:auto 1fr;gap:3px 6px}
+ #assets .sidehead .counter{justify-self:end}
+ #assets .sidehead #renameAssets{margin:0}
+ #assets .sidehead #clearAssets{justify-self:end}
+}
+
+#assets{padding:0;overflow:hidden}
+.assetScroll{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;padding:0 12px}
+.assetScroll>*{flex:none}
+#deviceDock:empty{display:none}
+#deviceDock{flex:none;max-height:38%;overflow:auto;border-top:1px solid var(--line)}
+#deviceDock .block{padding:10px 12px 12px;border:0}
+#deviceDock .blockhead{margin:0 0 6px}
+#deviceDock .blockhead h3{font-size:13px}
+#deviceDock .detect{display:grid;grid-template-columns:28px minmax(0,1fr);gap:4px 8px;border:0;background:transparent;padding:0}
+#deviceDock .appicon{width:28px;height:28px;align-self:start}
+#deviceDock .detect b{font-size:12px;overflow-wrap:anywhere}
+#deviceDock .detect small{line-height:1.4;color:var(--v-muted)}
+#deviceDock .detect .device{grid-column:1/-1;justify-self:start;max-width:100%;margin:2px 0 0;font-size:11px;line-height:1.55}
+#deviceDock .specs{grid-template-columns:46px minmax(0,1fr);font-size:11px;line-height:1.5;margin:6px 0 0;gap:2px 6px}
+#deviceDock .specs dd{overflow-wrap:anywhere}
+#deviceDock .modelLink{font-size:11px;text-align:left;white-space:normal}
+@media(max-width:1150px){.assetScroll{padding:0 6px}#deviceDock .block{padding:8px}#deviceDock .specs{display:block}}

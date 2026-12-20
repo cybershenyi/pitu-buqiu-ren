@@ -1,0 +1,18 @@
+{
+  "version": "2.0.0",
+  "productName": "P图不求人",
+  "identifier": "com.cybershenyi.pitu2",
+  "build": {
+    "frontendDist": "ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; img-src blob: data:; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": false
+  }
+}

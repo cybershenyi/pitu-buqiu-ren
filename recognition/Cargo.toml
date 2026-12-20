@@ -1,0 +1,10 @@
+[package]
+name="pitu-recognition"
+version="0.1.0"
+edition="2021"
+
+[dependencies]
+image={version="0.25",default-features=false,features=["jpeg","png"]}
+sha2="0.10"
+[dev-dependencies]
+serde_json="1"

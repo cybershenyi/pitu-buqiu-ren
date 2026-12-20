@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>识别实验室</title><link rel="stylesheet" href="main.css">
+<header><b>P图不求人</b><span>识别实验室 · 2.0</span><button id="theme">切换主题</button></header>
+<main>
+<section id="drop">
+<img id="preview" hidden alt="所选原图">
+<div id="empty"><svg width="64" height="64" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><rect x="6" y="7" width="52" height="50" rx="10"/><path d="m7 44 13-13 9 9 13-14 16 16"/><circle cx="23" cy="21" r="4"/></svg><h2>拖入图片检查匹配结果</h2><p>PNG 或 JPEG · 最大 32 MiB</p></div>
+<div class="bar"><button id="choose" disabled>选择图片</button><input id="file" type="file" accept="image/jpeg,image/png" hidden><span id="name"></span></div>
+</section>
+<aside><h2>训练库</h2><div class="numbers"><div><strong id="count">—</strong>训练配置</div><div><strong id="refs">—</strong>参考原图</div></div>
+<p id="missing"></p><hr><h2>匹配结果</h2>
+<div aria-live="polite"><b id="state">正在加载</b><dl id="detail"></dl></div>
+<footer>仅在本机分析。相似候选需要人工核对，原图和训练库不会被修改。</footer></aside>
+</main><script src="lab.js"></script></html>

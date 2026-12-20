@@ -1,0 +1,48 @@
+name: Windows x64
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            desktop2/target
+          key: pitu-x64-${{ hashFiles('desktop2/Cargo.lock') }}
+      - name: Build
+        run: |
+          python v2/build.py dist/Resources
+          if ($LASTEXITCODE) { exit 1 }
+          cargo build --release --locked --manifest-path desktop2/Cargo.toml
+          if ($LASTEXITCODE) { exit 1 }
+          New-Item -Type Directory dist/bin
+          Copy-Item desktop2/target/release/pitu-lab.exe dist/bin/Pitu.exe
+      - name: Install and verify
+        run: |
+          $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (!(Test-Path $nsis)) { choco install nsis -y --no-progress }
+          & $nsis /INPUTCHARSET UTF8 desktop2/installer.nsi
+          if ($LASTEXITCODE) { exit 1 }
+          $setup=Start-Process ./Pitu-2.0.0-Setup-x64.exe -ArgumentList '/S' -PassThru -Wait
+          if ($setup.ExitCode) { exit 1 }
+          $env:PITU_QA="$env:RUNNER_TEMP\pituQA"
+          $exe="$env:LOCALAPPDATA\Programs\Pitu2\bin\Pitu.exe"
+          if ((Get-FileHash $exe).Hash -ne (Get-FileHash dist/bin/Pitu.exe).Hash) { exit 1 }
+          $proc=Start-Process $exe -PassThru
+          if (!$proc.WaitForExit(120000)) { $proc.Kill() }
+          Get-Content "$env:PITU_QA/result.log"
+          if ($proc.ExitCode -ne 0 -or !(Select-String -Path "$env:PITU_QA/result.log" -SimpleMatch 'editor: PASS')) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pitu-Windows-x64
+          path: Pitu-2.0.0-Setup-x64.exe
