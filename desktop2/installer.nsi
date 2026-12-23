@@ -1,13 +1,13 @@
 Unicode true
 Name "P图不求人"
-OutFile "../Pitu-2.0.0-Setup-x64.exe"
+OutFile "../Pitu-2.0.3-Setup-x64.exe"
 Icon "icons\icon.ico"
 InstallDir "$LOCALAPPDATA\Programs\Pitu2"
 RequestExecutionLevel user
-VIProductVersion 2.0.0.0
+VIProductVersion 2.0.3.0
 VIAddVersionKey ProductName "P图不求人"
 VIAddVersionKey FileDescription "P图不求人"
-VIAddVersionKey FileVersion "2.0.0"
+VIAddVersionKey FileVersion "2.0.3"
 VIAddVersionKey LegalCopyright "P图不求人"
 Page directory
 Page instfiles

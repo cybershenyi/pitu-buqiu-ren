@@ -1,6 +1,12 @@
 function editableFields(d){return d.fields.concat(d.mainText||[],d.status?[d.status]:[])}
 function findField(d,k){return editableFields(d).find(f=>f.key===k)}
-function fieldLabel(k){return names[k]||findField(doc(),k)?.role||'正文'}
+function fieldLabel(k){
+ if(doc()?.app==='支付宝'){
+  if(k==='order')return '订单号';
+  if(k==='merchantOrder')return '商家订单号';
+ }
+ return names[k]||findField(doc(),k)?.role||'正文';
+}
 function secondaryKey(k){return k==='statusClock'||/^body\d+$/.test(k)}
 function payeeField(f){
  if(f.transferHeading)return true;

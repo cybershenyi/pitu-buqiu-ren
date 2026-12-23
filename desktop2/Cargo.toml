@@ -12,3 +12,6 @@ serde_json="1"
 [profile.release]
 strip=true
 opt-level="s"
+
+[target.'cfg(target_os = "macos")'.build-dependencies]
+cc = "1"

@@ -6,7 +6,16 @@ function fontWeight(id){return faces.find(face=>face.id===id)?.weight||400}
 function canvasFont(id){return fontWeight(id)+' 100px '+fontFamily({font:id})}
 function fontFamily(f){if(f.font==='sfRounded700')return 'sfRounded700,ui-rounded,system-ui,sans-serif';if(/^sfRounded[0-9]+$/.test(f.font))return 'ui-rounded,system-ui,sans-serif';if(isOppoFace(f.font))return 'glyphOppo,pf,sans-serif';return f.font==='system'?'"PingFang SC",sans-serif':f.font+({sfSemi:',pfSemi,localPfSemi',pfMedium:',localPfMedium',pfSemi:',localPfSemi'}[f.font]||'')+',pf,"PingFang SC",sans-serif'}
 const metricStore=new Map();
+function missingFontNames(ids){
+ return [...new Set((ids||[]).map(id=>{
+  const primary=fontFamily({font:id}).split(',')[0];
+  const names=typeof localProductFontNames==='undefined'?null:localProductFontNames[primary]?.names;
+  const face=faces.find(face=>face.id===id);
+  return names?.at(-1)||[face?.family,face?.style].filter(Boolean).join(' ')||id;
+ }))];
+}
 async function ensureTrainingFonts(d,fields){
+ await window.loadLocalProductFonts?.();
  const ids=new Set(fields.flatMap(f=>[f.font,f.refFont,f.latinFont,...(Array.isArray(f.charFonts)?f.charFonts:[])]).filter(Boolean));
  const failed=[];
  await Promise.all([...ids].map(async id=>{
@@ -18,12 +27,14 @@ async function ensureTrainingFonts(d,fields){
   }catch{failed.push(id)}
  }));
  metricStore.clear();inkMidpoints.clear();inkCache.clear();ocrGlyphs.clear();
- if(ids.has('sfText')&&!failed.includes('sfText')){
+ if(!window.__PITU_LOCAL_FONTS__&&ids.has('sfText')&&!failed.includes('sfText')){
   const width=id=>{metricCtx.font=canvasFont(id);return metricCtx.measureText('0123456789:').width};
   if(Math.abs(width('sfText')-width('pf'))<.01)failed.push('sfText');
  }
  d.missingFonts=failed;
- if(failed.length)msg('字体未加载，已保留训练字段，请检查字体 · '+failed.join('、'));
+ if(failed.length)msg(window.__PITU_LOCAL_FONTS__
+  ?'缺少本机字体。已使用替代字体显示，请自行下载并安装 '+missingFontNames(failed).join('、')
+  :'字体未加载，已保留训练字段 · '+failed.join('、'));
 }
 function measure(font,text){const id=font+'|'+text;if(metricStore.has(id))return metricStore.get(id);metricCtx.font=canvasFont(font);const m=metricCtx.measureText(text);
  const r={w:m.actualBoundingBoxLeft+m.actualBoundingBoxRight||m.width||1,h:m.actualBoundingBoxAscent+m.actualBoundingBoxDescent||1,left:m.actualBoundingBoxLeft,asc:m.actualBoundingBoxAscent};metricStore.set(id,r);return r}

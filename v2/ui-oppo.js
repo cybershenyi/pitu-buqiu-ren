@@ -1,5 +1,6 @@
 // All OPPO faces use the same unmodified variable font from the official archive.
 function registerOppoFonts(){
+ if(window.__PITU_LOCAL_FONTS__)return;
  if(window.__LITE__&&!document.getElementById('oppoTTF')?.textContent)return; // 无字包：无内嵌字节，靠本机/导入字体包
  const url=URL.createObjectURL(new Blob([embeddedBytes('oppoTTF')],{type:'font/ttf'}));
  document.fonts.add(new FontFace('glyphOppo','url('+url+')',{weight:'100 700'}));

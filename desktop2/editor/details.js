@@ -45,7 +45,7 @@
    ['图片',d?.name||'请选择图片'],
    ['匹配结果',d?.usedProfile?'已应用训练配置':labels[hit?.status]||'无本次识别记录']
   ];
-  if(d?.missingFonts?.length)items.push(['字体未加载',d.missingFonts.join('、')]);
+  if(d?.missingFonts?.length)items.push(['缺少本机字体',missingFontNames(d.missingFonts).join('、')+'。请自行下载并安装后重新打开应用。']);
   if(hit)items.push(['Rust 查询',hit.ms.toFixed(1)+' ms']);
   if(d)items.push(['页面',[d.app,d.system,d.device].filter(Boolean).join(' · ')],['可编辑字段',fields.length]);
   if(hit?.status==='review'&&sample)items.push(['候选来源',[sample.app,sample.system,sample.device].filter(Boolean).join(' · ')]);

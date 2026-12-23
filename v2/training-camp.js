@@ -1,21 +1,21 @@
 for(const style of ['Regular','Medium']){
  const family='BinanceNova-'+style;
  const id='binanceNova'+style;
- document.fonts.add(new FontFace(id,'url("android-fonts/'+family+'.ttf")'));
+ if(!window.__PITU_LOCAL_FONTS__)document.fonts.add(new FontFace(id,'url("android-fonts/'+family+'.ttf")'));
  faces.push({id,family:'Binance Nova',style,file:family,app:'币安'});
 }
 // Experimental, on-device annotation. Only geometry, labels and typography are stored.
 const trainingCampEnabled = true;
 // 700 是真正打包的 SF Pro Rounded Bold；其余字重无打包文件，保留为系统回退（当前无样本使用）。
-document.fonts.add(new FontFace('sfRounded700','url("android-fonts/SF-Pro-Rounded-Bold.otf")'));
+if(!window.__PITU_LOCAL_FONTS__)document.fonts.add(new FontFace('sfRounded700','url("android-fonts/SF-Pro-Rounded-Bold.otf")'));
 faces.push({id:'sfRounded700',family:'SF Rounded',style:'Bold',weight:700,app:'系统',file:'SF-Pro-Rounded-Bold.otf'});
 for(const [weight,style] of [[500,'Medium'],[600,'Semibold'],[650,'Semibold · 650']]){
  faces.push({id:'sfRounded'+weight,family:'SF Rounded',style,weight,app:'系统',file:'系统圆角字体（回退）'});
 }
 
-document.fonts.add(new FontFace('barcodeMenlo','local("Menlo-Regular"),local("Menlo"),local("DejaVu Sans Mono"),url("android-fonts/DroidSansMono.ttf")'));
+if(!window.__PITU_LOCAL_FONTS__)document.fonts.add(new FontFace('barcodeMenlo','local("Menlo-Regular"),local("Menlo"),local("DejaVu Sans Mono"),url("android-fonts/DroidSansMono.ttf")'));
 faces.push({id:'barcodeMenlo',family:'Menlo',style:'Regular',weight:400,file:'Menlo-Regular',app:'微信'});
-document.fonts.add(new FontFace('droidMono','url("android-fonts/DroidSansMono.ttf")'));
+if(!window.__PITU_LOCAL_FONTS__)document.fonts.add(new FontFace('droidMono','url("android-fonts/DroidSansMono.ttf")'));
 faces.push({id:'droidMono',family:'Droid Sans Mono',style:'Regular',file:'DroidSansMono.ttf',app:'Android'});
 const displayFaces=[
  {id:'taxInter',family:'Inter',style:'Medium',weight:500,file:'Inter.ttf',app:'个人所得税'},
@@ -31,7 +31,7 @@ const displayFaces=[
  {id:'sfDisplayBlack',family:'SF Pro Display',style:'Black',file:'SF-Pro-Display-Black.otf',app:'系统'}
 ];
 for(const face of displayFaces){
- document.fonts.add(new FontFace(face.id,'url("android-fonts/'+face.file+'")'));
+ if(!window.__PITU_LOCAL_FONTS__)document.fonts.add(new FontFace(face.id,'url("android-fonts/'+face.file+'")'));
  faces.push(face);
 }
 

@@ -1,0 +1,37 @@
+{
+  "app": "Pitu Demo",
+  "system": "示例",
+  "device": "通用",
+  "theme": "浅色",
+  "layout": "合成训练示例",
+  "fields": [
+    {
+      "key": "amount",
+      "role": "Sample amount",
+      "original": "12.34",
+      "font": "helv",
+      "x": 40,
+      "y": 303,
+      "w": 122,
+      "h": 36,
+      "color": "#20262b",
+      "bg": "#ffffff",
+      "defaultAlign": "left"
+    },
+    {
+      "key": "demoRef",
+      "role": "Example code",
+      "original": "DEMO-001",
+      "font": "helv",
+      "x": 40,
+      "y": 452,
+      "w": 244,
+      "h": 37,
+      "color": "#20262b",
+      "bg": "#ffffff",
+      "defaultAlign": "left"
+    }
+  ],
+  "groups": [],
+  "explicitFonts": true
+}

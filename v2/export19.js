@@ -209,6 +209,7 @@ function showQuickExportCard(blob, saved, info) {
  card.onpointerenter=card.onfocusin=keep;
  card.onpointerleave=schedule;
  card.onfocusout=()=>queueMicrotask(schedule);
+ window.desktopFiles?.bindExportDrag?.(card,[saved.id],()=>{keep();dragging=true},()=>{dragging=false;schedule()});
  card.ondragstart=e=>{
   e.preventDefault();
   if(e.target.closest('button'))return;
@@ -301,7 +302,7 @@ function showQuickExportCard(blob, saved, info) {
 
 function showBatchExportStack(records,saved){
  removeQuickExportCard?.();
- const nativeIds=saved.map(file=>file?.id).filter(Boolean);
+ const nativeIds=saved.map(file=>file?.id).filter(id=>id!=null);
  const card=document.createElement('aside');
  card.className='quickExportCard batchExportStack';
  const english=uiLanguage==='en';
@@ -340,6 +341,7 @@ function showBatchExportStack(records,saved){
   window.desktopFiles?.releaseQuickExports?.(nativeIds);
   if(removeQuickExportCard===retire)removeQuickExportCard=null;
  }
+ if(native)desktopFiles.bindExportDrag?.(card,nativeIds);
  card.ondragstart=event=>{
   if(event.target.closest('button')){event.preventDefault();return}
   if(native){

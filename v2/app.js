@@ -242,6 +242,7 @@ function readFile(f){return new Promise((resolve,reject)=>{const r=new FileReade
 let ocrQueue=Promise.resolve();
 function enqueue(files){importFiles(Array.from(files)).catch(()=>msg('图片导入失败'))}
 async function importFiles(files){
+ await window.loadLocalProductFonts?.();
  await refreshExternalTraining();
  let psdCount=0;const tasks=[];
  for(const file of files){
@@ -440,7 +441,7 @@ let pointer=null;const vport=$('#viewport');
 vport.onpointerdown=e=>{if(e.target.closest('input,.inlineEdit')||![0,1].includes(e.button))return;if(draw==='newText'&&!spaceDown&&e.button===0){const paper=e.target.closest('.paper');if(paper){const r=paper.getBoundingClientRect();e.preventDefault();placeText(doc(),(e.clientX-r.left)*doc().w/r.width,(e.clientY-r.top)*doc().h/r.height)}return}if(beginTextScale(e)||beginLayerMove(e))return;const p=e.target.closest('.paper')||(draw==='ai'&&$('#boardRow .paper'));if(draw&&p&&!spaceDown&&e.button===0){e.preventDefault();pointer={kind:'roi',avatar:draw==='avatar',body:draw==='body',p,x:e.clientX,y:e.clientY};const el=document.createElement('div');const radius=pointer.avatar?doc().avatarBounds?.radius:undefined;el.className=(pointer.avatar&&radius==null||draw==='circle')?'roi circleRoi':'roi';if(radius!=null)el.style.borderRadius=radius*zoom+'px';p.append(el);pointer.el=el;vport.setPointerCapture(e.pointerId)}else if(hand||spaceDown||e.button===1){e.preventDefault();pointer={kind:'pan',x:e.clientX,y:e.clientY,sx:vport.scrollLeft,sy:vport.scrollTop};vport.setPointerCapture(e.pointerId)}};
 function roi(e){const r=pointer.p.getBoundingClientRect(), clamp=(v,l,h)=>Math.max(l,Math.min(h,v)),x=clamp(pointer.x-r.left,0,r.width),y=clamp(pointer.y-r.top,0,r.height),ex=clamp(e.clientX-r.left,0,r.width),ey=clamp(e.clientY-r.top,0,r.height);if(pointer.avatar&&doc().avatarBounds?.radius==null||draw==='circle'){const s=Math.min(Math.abs(x-ex),Math.abs(y-ey));return [ex<x?x-s:x,ey<y?y-s:y,s,s]}return [Math.min(x,ex),Math.min(y,ey),Math.abs(x-ex),Math.abs(y-ey)]}
 vport.onpointermove=e=>{if(!pointer)return;if(pointer.kind==='layer'){moveLayer(e);return}if(pointer.kind==='scale'){scaleText(e);return}if(pointer.kind==='pan'){vport.scrollLeft=pointer.sx+pointer.x-e.clientX;vport.scrollTop=pointer.sy+pointer.y-e.clientY}else{const scale=pointer.p.offsetWidth/pointer.p.getBoundingClientRect().width;const [x,y,w,h]=roi(e).map(v=>v*scale);Object.assign(pointer.el.style,{left:x+'px',top:y+'px',width:w+'px',height:h+'px'})}};
-async function readSelectedText(d,rect,input){
+async function readSelectedText(d,rect,input,fieldKey){
  let edited=false;
  input.addEventListener('input',()=>{edited=true},{once:true});
  input.placeholder='正在识别框内文字…';
@@ -463,12 +464,24 @@ async function readSelectedText(d,rect,input){
     const t=v.text.trim();return s+(/[a-z0-9]$/i.test(s)&&/^[a-z]/i.test(t)?' ':'')+t;
    },'')).join('\n').trim();
    if(!valid())return;
-   if(text){input.value=text;return}
+   if(!text)continue;
+   const billHeader=(d.app==='微信'||d.app==='支付宝')&&y<d.h*.45&&Math.abs(x+w/2-d.w/2)<d.w*.18;
+   if((fieldKey==='amount'||billHeader)&&/^[+−–—-]?[0-9/,]+\.[0-9]{2}$/.test(text)){
+    const ink=readInkLine(im,{x,y,w,h},text,'amount');
+    if(!billAmountText.test(text)||ink&&text.length!==ink.columns.length){
+     const amount=ink&&await verifyBillAmount(im,ink);
+     if(!valid())return;
+     // Leave an unverified numeric result for the user to transcribe.
+     if(amount)input.value=d.app==='微信'?amount.replace(/^-/,'−'):amount;
+     return;
+    }
+   }
+   input.value=text;return;
   }
  }catch{}finally{if(valid())input.placeholder='可手动输入框内原文'}
 }
 vport.onpointerup=async e=>{if(!pointer)return;if(['layer','scale'].includes(pointer.kind)){if(pointer.id!==e.pointerId)return;const scaled=pointer.kind==='scale'&&pointer.moved;pointer=null;if(scaled)showInspector();return}if(pointer.kind==='roi'&&['rect','circle'].includes(draw)){const kind=draw,d=doc(),box=pointer.p.getBoundingClientRect(),[x,y,w,h]=roi(e);pointer.el.remove();pointer=null;draw=false;board();if(w>=2&&h>=2)await insertShape(d,kind,boundedBox(d,{x:Math.round(x*d.w/box.width),y:Math.round(y*d.h/box.height),w:Math.round(w*d.w/box.width),h:Math.round(h*d.h/box.height)}));return}if(pointer.kind==='roi'&&draw==='ai'){const box=pointer.p.getBoundingClientRect(),d=doc(),r=roi(e);pointer.el.remove();pointer=null;draw=false;board();if(r[2]>=3&&r[3]>=3)aiPanel(d,boundedBox(d,{x:r[0]*d.w/box.width,y:r[1]*d.h/box.height,w:r[2]*d.w/box.width,h:r[3]*d.h/box.height}));return}if(pointer.kind==='roi'){const paperRect=pointer.p.getBoundingClientRect(),r=roi(e),bodyRegion=pointer.body,avatarRegion=pointer.avatar;pointer.el.remove();pointer=null;if(r[2]<4||r[3]<3)return;let [x,y,w,h]=r.map((v,i)=>Math.round(v*(i%2?doc().h/paperRect.height:doc().w/paperRect.width)));const d=doc(),k=bodyRegion?'body':key;draw=false;board();if(avatarRegion){const radius=d.avatarBounds?.radius;
- chooseAvatarFile(d,radius==null?{x,y,size:Math.min(w,h,d.w-x,d.h-y)}:{x,y,w,h,radius});return}modal('标注'+(bodyRegion?'正文':names[k]),'<label class="control"><span>框内原文</span><textarea rows="2" id="roiVal" autocomplete="off" placeholder="正在识别框内文字…"></textarea></label><div class="dialogfoot"><button class="primary" id="roiSave">'+(bodyRegion?'添加正文':'开始叠合')+'</button></div>',regionTrigger||document.querySelector(bodyRegion?'#addBody':'#bind')||lastDialogTrigger);regionTrigger=null;const roiInput=$('#roiVal');roiInput.focus();void readSelectedText(d,{x,y,w,h},roiInput);$('#roiSave').onclick=async()=>{let value=$('#roiVal').value.trim();if(!value)return;if(k!=='date'&&!isValid({key:k,value})){msg('请按原图格式输入'+names[k]);return}const c=document.createElement('canvas');c.width=w;c.height=h;let ctx=c.getContext('2d');ctx.drawImage(await loadImg(d.src),x,y,w,h,0,0,w,h);let data=ctx.getImageData(0,0,w,h).data;let hx=v=>'#'+v.map(a=>a.toString(16).padStart(2,'0')).join(''),bg=[...data.slice(0,3)];d.theme=bg.reduce((a,b)=>a+b,0)<384?'深色':'浅色';let minx=w,maxx=0,miny=h,maxy=0,best=0,ink=bg;for(let i=0;i<data.length;i+=4){let rgb=[data[i],data[i+1],data[i+2]],delta=rgb.reduce((s,v,j)=>s+Math.abs(v-bg[j]),0);if(delta>120){let px=i/4%w,py=Math.floor(i/4/w);minx=Math.min(minx,px);maxx=Math.max(maxx,px);miny=Math.min(miny,py);maxy=Math.max(maxy,py)}if(delta>best){best=delta;ink=rgb}}if(maxx>=minx&&maxy>=miny){x+=minx;y+=miny;w=maxx-minx+1;h=maxy-miny+1}const field={key:k,original:value,x,y,w,h,color:hx(ink),bg:hx(bg)};if(bodyRegion){if(maxx<minx||maxy<miny){msg('框内没有找到清晰文字');return}
+ chooseAvatarFile(d,radius==null?{x,y,size:Math.min(w,h,d.w-x,d.h-y)}:{x,y,w,h,radius});return}modal('标注'+(bodyRegion?'正文':names[k]),'<label class="control"><span>框内原文</span><textarea rows="2" id="roiVal" autocomplete="off" placeholder="正在识别框内文字…"></textarea></label><div class="dialogfoot"><button class="primary" id="roiSave">'+(bodyRegion?'添加正文':'开始叠合')+'</button></div>',regionTrigger||document.querySelector(bodyRegion?'#addBody':'#bind')||lastDialogTrigger);regionTrigger=null;const roiInput=$('#roiVal');roiInput.focus();void readSelectedText(d,{x,y,w,h},roiInput,k);$('#roiSave').onclick=async()=>{let value=$('#roiVal').value.trim();if(!value)return;if(k!=='date'&&!isValid({key:k,value})){msg('请按原图格式输入'+names[k]);return}const c=document.createElement('canvas');c.width=w;c.height=h;let ctx=c.getContext('2d');ctx.drawImage(await loadImg(d.src),x,y,w,h,0,0,w,h);let data=ctx.getImageData(0,0,w,h).data;let hx=v=>'#'+v.map(a=>a.toString(16).padStart(2,'0')).join(''),bg=[...data.slice(0,3)];d.theme=bg.reduce((a,b)=>a+b,0)<384?'深色':'浅色';let minx=w,maxx=0,miny=h,maxy=0,best=0,ink=bg;for(let i=0;i<data.length;i+=4){let rgb=[data[i],data[i+1],data[i+2]],delta=rgb.reduce((s,v,j)=>s+Math.abs(v-bg[j]),0);if(delta>120){let px=i/4%w,py=Math.floor(i/4/w);minx=Math.min(minx,px);maxx=Math.max(maxx,px);miny=Math.min(miny,py);maxy=Math.max(maxy,py)}if(delta>best){best=delta;ink=rgb}}if(maxx>=minx&&maxy>=miny){x+=minx;y+=miny;w=maxx-minx+1;h=maxy-miny+1}const field={key:k,original:value,x,y,w,h,color:hx(ink),bg:hx(bg)};if(bodyRegion){if(maxx<minx||maxy<miny){msg('框内没有找到清晰文字');return}
  const intersects=r=>x<r.x+r.w&&x+w>r.x&&y<r.y+r.h&&y+h>r.y;
  if([...d.fields,...d.mainText].some(intersects)){msg('这段文字已在重绘范围内');return}
  const bodies=await mixedAnnotationFields(d,await loadImg(d.src),{...field,key:'body'+d.mainText.length});for(const body of bodies){if(androidBrand(d)&&!alipayAmountAnnotation(d,body))applyWeight(body,await matchAndroidField(d,body));d.mainText.push(body)}$('#dlg').close();render();msg('已添加正文');return}

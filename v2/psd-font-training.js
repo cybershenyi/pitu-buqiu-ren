@@ -1,4 +1,4 @@
-const psdFontTraining={screens:{},priors:{}};
+const psdFontTraining={screens:{},priors:{"支付宝|number":["aliBill","pf","sfText","packharmony400","packhonor400"],"|number":["wcMedium","aliBill","sfText","sfSemi","packharmony400"],"|han":["pf","pfSemi","oppo4","pfMedium","taxSourceHan"],"微信|number":["wcMedium","sfText","packharmony400","sfSemi","packmiRegular400"],"猫眼|han":["pf"],"猫眼|number":["helv"],"|mixed":["packharmony400","modPFTextRegular","packmiRegular400","pf","packvivo400"],"|latin":["sfText"],"微信|mixed":["modPFTextRegular","packharmony400"],"支付宝|han":["pf"],"滴滴|number":["wcMedium"],"微信|han":["pf"],"个人所得税|number":["sfSemi"]}};
 const correctedReportKey='',vivoLegacyKey='',uniformBillKey='',rewardProfiles={};
 const chatSampleSizes=new Set(Object.values(chatTrainingSamples).map(sample=>sample.pixelKey.split(':',1)[0]));
 const psdTrainingSizes=new Set([...Object.keys(psdFontTraining.screens),...Object.keys(rewardProfiles),...Object.values(chatTrainingSamples).map(sample=>sample.pixelKey),correctedReportKey,uniformBillKey,vivoLegacyKey].map(key=>key.split(':',1)[0]));

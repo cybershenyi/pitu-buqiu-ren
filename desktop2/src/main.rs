@@ -1,5 +1,11 @@
 #![cfg_attr(target_os="windows", windows_subsystem="windows")]
+#[cfg(target_os="macos")]
+mod mcp;
+#[cfg(target_os="macos")]
+mod drag;
 mod files;
+mod window_size;
+mod system_fonts;
 use files::*;
 use pitu_recognition::{Index, Match};
 use serde_json::{json, Value};
@@ -151,6 +157,9 @@ fn local_url(scheme:&str,host:Option<&str>)->bool {
     (cfg!(windows) && matches!(scheme,"http"|"https") && host==Some("tauri.localhost"))
 }
 fn main() {
+    let context = tauri::generate_context!();
+    #[cfg(target_os="macos")]
+    if env::args_os().nth(1).as_deref()==Some(std::ffi::OsStr::new("--mcp")){return mcp::serve(&context.package_info().version.to_string())}
     let res = env::current_exe()
         .unwrap()
         .parent()
@@ -161,6 +170,10 @@ fn main() {
         eprintln!("training index {e}");
         std::process::exit(2)
     });
+    #[cfg(target_os="macos")]
+    let training_only=mcp::training_only() && std::env::var_os("PITU_QA").is_none();
+    #[cfg(not(target_os="macos"))]
+    let training_only=false;
     let builder = tauri::Builder::default()
         .manage(lab)
         .invoke_handler(tauri::generate_handler![
@@ -171,20 +184,36 @@ fn main() {
             qa,
             choose,
             open_export,
+            #[cfg(target_os="macos")]
+            drag::drag_exports,
             write_image,
             project_list,
-            project_read
+            #[cfg(target_os="macos")]
+            mcp::mcp_enabled,
+            #[cfg(target_os="macos")]
+            mcp::mcp_reply,
+            #[cfg(target_os="macos")]
+            mcp::mcp_client,
+            project_read,
+            system_fonts::system_fonts
         ]);
     builder
  .setup(move |app|{
+ #[cfg(target_os="macos")]
+ if training_only||env::var_os("PITU_QA_HIDE").is_some() {app.set_activation_policy(tauri::ActivationPolicy::Prohibited);}
+
  let qa=env::var_os("PITU_QA").is_some();
+ let hidden=training_only||(qa&&env::var_os("PITU_QA_HIDE").is_some());
  let default=if qa {env::var_os("PITU_QA").unwrap().into()}else{app.path().download_dir()?};
  let settings=if qa {default.clone()}else{app.path().app_data_dir()?};
  fs::create_dir_all(&settings)?;
  app.manage(Files::new(default,settings.join("folders.json")));
+ let geometry=window_size::WindowSize::load(settings.join("window-size.json"),app.primary_monitor().ok().flatten());
+ let ([width,height],maximized,fullscreen)=geometry.size();
+ app.manage(geometry);
  let mut win=tauri::WebviewWindowBuilder::new(app,"main",tauri::WebviewUrl::App("index.html".into()))
- .disable_drag_drop_handler().incognito(qa).inner_size(1380.,860.).min_inner_size(980.,640.).center()
- .title(if editor{"P图不求人 · 2.0.0"}else{"识别实验室"});
+ .disable_drag_drop_handler().incognito(qa).inner_size(width as f64,height as f64).min_inner_size(980.,640.).center().visible(!hidden).focused(!hidden).maximized(maximized&&!training_only).fullscreen(fullscreen&&!training_only)
+ .title(if editor{format!("P图不求人 · {}", app.package_info().version)}else{"识别实验室".into()});
  if editor{
  win=win.on_navigation(|url|local_url(url.scheme(),url.host_str()))
  .initialization_script(format!("window.__PITU_QA__={qa}"))
@@ -207,7 +236,19 @@ fn main() {
  }
  });
  }
- win.build()?;
+ #[cfg(target_os="macos")]
+ {
+ let available=mcp::listen(app.handle().clone()).is_ok();
+ let enabled=available&&!training_only&&mcp::restore_enabled(&settings);
+ let exe=json!(env::current_exe()?);
+ win=win.initialization_script(format!("window.pituMcp={{available:{available},enabled:{enabled},exe:{exe},trainingOnly:{training_only}}}"));
+ }
+ let window=win.build()?;
+ if !training_only {window_size::track(&window); }
  Ok(())
- }).run(tauri::generate_context!()).expect("desktop runtime");
+ }).build(context).expect("desktop runtime").run(move |handle,_event|{
+ if !training_only && matches!(_event,tauri::RunEvent::ExitRequested{..}|tauri::RunEvent::Exit){window_size::flush(handle);}
+ #[cfg(target_os="macos")]
+ if matches!(_event,tauri::RunEvent::Exit){mcp::shutdown();}
+ });
 }
