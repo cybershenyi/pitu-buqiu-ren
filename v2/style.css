@@ -326,7 +326,7 @@ dialog :is(.dialoghead,h2,header){cursor:grab;touch-action:none;user-select:none
 .historyActions #proofEye,.historyActions #proofSettings{padding:0;width:32px}
 
 .quickExportCard{position:fixed;right:18px;top:48px;z-index:900;max-width:65vw;cursor:grab;user-select:none}
-.quickExportSingle{display:flex;align-items:flex-start;gap:8px}
+.quickExportSingle{display:grid;justify-items:center;gap:8px;cursor:default}
 .quickExportLarge{background:var(--v-panel,#fff);color:var(--v-text,#222);border:1px solid var(--v-edge,#aaa);border-radius:9px;box-shadow:0 7px 20px #0004}
 .quickExportLarge strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .quickExportActions,.quickExportLarge footer,.quickExportLarge header{display:flex;gap:6px}
@@ -346,8 +346,12 @@ dialog.quickExportLarge[open]{display:flex;flex-direction:column;width:min(1240p
 .quickExportCard:not(.landed){animation-play-state:paused}
 .quickExportCard:hover,.quickExportCard:focus-within{animation-play-state:paused}
 .quickExportSurface span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;white-space:normal;overflow-wrap:anywhere}
-.quickExportSide{flex:none;width:118px;display:grid;gap:6px}
-.quickExportActions{flex-direction:column}
+.quickExportSide{display:grid;gap:6px;max-width:100%}
+.quickExportSingle .quickExportActions{flex-wrap:wrap;justify-content:center}
+.quickExportSingle .quickExportSurface{cursor:zoom-in;touch-action:none}
+.quickExportSingle .quickExportSurface:active{cursor:grabbing}
+.quickExportSingle .quickExportSurface:focus-visible{outline:2px solid var(--v-focus);outline-offset:2px}
+.quickExportSingle .quickExportSurface img{max-height:min(312px,calc(100vh - 175px),60vh)}
 .quickExportFacts{margin:0;display:grid;gap:2px;padding:5px 7px;font-size:10px;line-height:1.4;color:#fff;background:#1a1d22e3;border-radius:7px}
 .quickExportFacts div{display:flex;justify-content:space-between;gap:6px}
 .quickExportFacts dt,.quickExportFacts dd{margin:0;white-space:nowrap}
@@ -520,3 +524,17 @@ dialog:has(#proofPanel){width:min(920px,94vw)}
 .chatAvatarTools button[data-avatar-recent] span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chatAvatarTools img{width:23px;height:23px;flex:none}
 .libtools{display:flex;align-items:center;gap:10px}.libtools #importFontPack{white-space:nowrap;font-size:13px;padding:0 14px;height:35px}
+
+.paymentEditor{display:grid;gap:6px}
+.paymentParts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.paymentParts:first-child{grid-template-columns:minmax(0,1.35fr) repeat(2,minmax(0,1fr))}
+.paymentParts>label{display:grid;gap:2px;min-width:0;font-size:11px;color:var(--v-muted)}
+.paymentParts input[inputmode=numeric]{box-sizing:border-box;width:100%;min-width:0;padding:5px 3px;border:1px solid var(--v-edge);border-radius:5px;background:var(--v-paper);color:var(--v-text);text-align:center;font:inherit;font-size:15px;font-variant-numeric:tabular-nums}
+.paymentParts input:focus-visible{outline:2px solid var(--v-focus);outline-offset:1px}
+.paymentParts input[aria-invalid=true]{outline:1px solid #d35858}
+.inlineEdit .paymentEditor{width:180px;max-width:100%}
+
+.paragraphEditor{display:block;box-sizing:border-box;width:100%;min-width:0;resize:vertical;padding:6px 8px;border:1px solid var(--v-edge);border-radius:5px;background:var(--v-paper);color:var(--v-text);font:inherit;line-height:1.45}
+.copyline .paragraphEditor{flex:1;border:none;background:transparent}
+.replacementBox .paragraphEditor{padding-right:34px}
+.inlineEdit:has(.paragraphEditor){width:min(310px,90vw);box-sizing:border-box}

@@ -144,6 +144,11 @@ async function applyTraining(d){
  d.trainingId=id;
  Object.assign(d,{app:profile.app,system:profile.system,device:profile.device||(profile.system==='iOS'?'苹果':'待确认'),layout:profile.layout,fieldLayout:true,theme:profile.theme||(profile.app==='电话'?'深色':'浅色'),evidence:'原图样本标注',wechatLayout:profile.layout,trainedLayout:true});
  if(profile.dateParts)d.dateParts=structuredClone(profile.dateParts);
+ const image=profile.productImage;
+ if(image&&[image.x,image.y,image.w,image.h,image.radius].every(Number.isInteger)&&
+    image.x>=0&&image.y>=0&&image.w>0&&image.h>0&&image.x+image.w<=d.w&&image.y+image.h<=d.h&&
+    image.radius>=0&&image.radius<=Math.min(image.w,image.h)/2)
+  d.avatarBounds={...image,product:true};
  if(Array.isArray(profile.chatAvatars)){
   const avatars=profile.chatAvatars.filter(b=>typeof b?.id==='string'&&/^[a-z]+[0-9]+$/.test(b.id)&&
    ['left','right'].includes(b.group)&&[b.x,b.y,b.w,b.h,b.radius,b.visibleTop].every(Number.isInteger)&&
@@ -165,6 +170,9 @@ async function applyTraining(d){
    f.px=f.basePx=f.designPx*d.w/1239;
    f.tracking=f.baseTracking=f.px*.02;
   }
+  if(f.paragraphText&&(!Array.isArray(f.wrappedRows)||f.wrappedRows.length<2||
+      !Number.isFinite(f.paragraphText.width)||f.paragraphText.width<=0||f.paragraphText.width>d.w))
+   delete f.paragraphText;
   f.color=f.refColor=raw.color;return f;
  });
  const bubbles=fields.filter(f=>f.chatBubble).map(f=>f.chatBubble);
@@ -179,16 +187,38 @@ async function applyTraining(d){
  return true;
 }
 function restoreRegions(d){
+ const regions=savedRegions(d.importHash);
+ if(!regions.length)return;
  const groups=new Map();
- for(const region of savedRegions(d.importHash)){
-  const prev=d.mainText.find(f=>f.key===region.key);
+ if(d.recognitionMode==='ocr'){
+  const overlap=(a,b)=>{
+   const w=Math.min(a.x+a.w,b.x+b.w)-Math.max(a.x,b.x);
+   const h=Math.min(a.y+a.h,b.y+b.h)-Math.max(a.y,b.y);
+   return w>=Math.min(a.w,b.w)*.72&&h>=Math.min(a.h,b.h)*.72&&sameTextRow(a,b);
+  };
+  const shadowed=new Set([...d.mainText,...d.fields.filter(f=>/^scan/.test(f.key))]
+   .filter(f=>regions.some(region=>overlap(f,region))).map(f=>f.key));
+  d.fields=d.fields.filter(f=>!shadowed.has(f.key));
+  d.mainText=d.mainText.filter(f=>!shadowed.has(f.key));
+  if(d.ticketGroups)d.ticketGroups=d.ticketGroups.filter(g=>!g.parts.some(f=>shadowed.has(f.key)));
+ }
+ const occupied=new Set(editableFields(d).map(f=>f.key));
+ let nextKey=0;
+ for(const region of regions){
+  const prev=d.recognitionMode==='ocr'?null:d.mainText.find(f=>f.key===region.key);
   const prepared=prepare(region,d);
   Object.assign(prepared,region,{value:region.original,refFont:region.font,basePx:region.px,refColor:region.color,baseEdge:region.edge});
   upgradeBillAmount(d,prepared);
-  if(prev)Object.assign(prev,prepared);else d.mainText.push(prepared);
+  if(prev)Object.assign(prev,prepared);
+  else{
+   while(occupied.has(prepared.key))prepared.key='body'+nextKey++;
+   occupied.add(prepared.key);
+   d.mainText.push(prepared);
+  }
   if(region.groupKey){if(!groups.has(region.groupKey))groups.set(region.groupKey,[]);groups.get(region.groupKey).push(prepared)}
  }
  for(const parts of groups.values())if(parts.length>1)(d.ticketGroups||=[]).push({parts});
+ d.restoredAnnotations=regions.length;
 }
 function campPanel(d){
  modal('训练营','<p>框住一行文字，输入图上的原文，再到属性里校准字体和位置。保存后，在这台电脑重新导入同一张原图即可复用。</p><div class="dialogfoot"><button class="border" id="campMark">框选正文</button><button class="primary" id="campSave">保存本图标注</button></div>');
@@ -221,7 +251,8 @@ function upgradeBillAmount(){}
 async function prepareAnnotation(d,field){
  const amount=alipayAmountAnnotation(d,field);
  const font=d.uniformBillFont&&field.defaultAlign==='left'?'pf':field.reportFont&&/^\d+(?:[./:-]\d+)*$/.test(field.original)?'helv':
-  amount?'aliBill':paragraphFace(d,field.original,field.role,field.font)||annotationFont(d,field.original);
+  amount?'aliBill':(d.app==='闲鱼'||/[*＊]{2,}/.test(field.original)?field.font:null)||paragraphFace(d,field.original,field.role,field.font)||annotationFont(d,field.original);
+ if(typeof resolveLocalRenderFont==='function'&&font==='xianyuBeta')await resolveLocalRenderFont(font,field.original.replace(/¥/g,''));
  await document.fonts.load(canvasFont(font),field.original);
  metricStore.delete(font+'|'+field.original);
  const body=prepare({...field,font},d);
@@ -274,9 +305,9 @@ async function splitIosCallTimestamp(d,im,ink){
  return [dateField,timeField];
 }
 
-async function scanUnknownLines(d,im,lines){
+async function scanUnknownLines(d,im,lines,{review=false}={}){
  const controls=/^(?:返回|关闭|完成|确定|取消|提交|保存|下一步|上一步|更多|搜索|切换订单|联系不上司机|司机服务问题|行程费用纠纷|如何保障乘客安全|出行|快送|顺风车可以预约吗|反馈进度|热门问题|订单问题|服务问题|收费问题|优惠券无法使用|.*(?:支持开票吗|支持开发票吗))$/;
- const occupied=[...d.fields,...d.mainText,...savedRegions(d.importHash)];
+ const occupied=[...d.fields,...d.mainText,...savedRegions(d.importHash)].flatMap(f=>f.wrappedRows||[f]);
  if(d.status)occupied.push(d.status);
  const intersects=(a,b)=>a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y;
  const ctx=makeCanvas(im.width,im.height).getContext('2d',{willReadFrequently:true});
@@ -314,12 +345,18 @@ async function scanUnknownLines(d,im,lines){
    const source=nearIndicator?{...box,h:Math.min(box.h,Math.floor((reportBottom-box.y-2)/1.12))}:box;
    const ink=readInkLine(im,source,text,'scan'+d.fields.length);
    if(!ink)continue;
+   const money=normalizedMoneyOcr(im,ink.field);
+   if(money)ink.field.original=money;
+   const mask=d.system==='iOS'&&!money?await recoverMaskedOcr(im,ink.field):null;
+   if(mask)Object.assign(ink.field,mask);
    const callTimestamp=await splitIosCallTimestamp(d,im,ink);
    if(callTimestamp){d.fields.push(...callTimestamp);occupied.push(ink.field);continue}
    const centered=groups.length===1&&box.w>=d.w*.20&&Math.abs(cx-d.w/2)<=d.w*.025;
    const reportFont=Boolean(d.reportTitle&&box.y>d.reportTitle.y+d.w*.1);
-   const fields=await mixedAnnotationFields(d,im,{...preserveColoredInk(im,ink.field),role:'识别文本',
-    reportFont,defaultAlign:centered?'center':undefined});
+   const raw={...preserveColoredInk(im,ink.field),role:review?'识别文字 · 待复核':'识别文本',
+    needsReview:review,reportFont,defaultAlign:centered?'center':undefined};
+   const fields=await (mask||/[*＊]{2,}/.test(raw.original)?prepareAnnotation(d,{...raw,font:'pf'}).then(f=>[f]):mixedAnnotationFields(d,im,raw)).catch(()=>[prepare(raw,d)]);
+   if(review)for(const f of fields)f.needsReview=true;
    d.fields.push(...fields);occupied.push(...fields);lineFields.push(...fields);
   }
   // Adjacent OCR fragments on one baseline share the width change of earlier edits.

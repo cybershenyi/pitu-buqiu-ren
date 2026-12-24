@@ -70,14 +70,21 @@ function resetTextButton(f,inInput=false){
  const title='重置'+fieldLabel(f.key)+'文案';
  return '<button type="button" class="resetText" data-reset="'+f.key+'" title="'+esc(title)+'" aria-label="'+esc(title)+'" '+(inInput?(textEdited(f)?'':'disabled'):(textEdited(f)?'':'hidden'))+'><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg></button>';
 }
+function paragraphEditor(f,id,readonly=false){
+ return '<textarea class="paragraphEditor" id="'+id+'" rows="'+f.wrappedRows.length+'" aria-label="'+(readonly?'原图段落':'编辑'+esc(f.role))+'" '+(readonly?'readonly':'maxlength="240"')+'>'+esc(paragraphValue(f,readonly?f.original:f.value))+'</textarea>';
+}
+function bindParagraphEditor(input,f){
+ input.oninput=()=>{const text=input.value;setValue(text===paragraphValue(f,f.original)?f.original:text)};
+}
 function replacementControl(f){
  if(f.amountPair)return pairEditor(f)+resetTextButton(f,true);
  const limit={merchantOrder:128,order:64}[f.key]||(f.key.startsWith('body')||f.textAlign?.startsWith('justify-')||/正文/.test(f.role||'')?2048:Math.max(42,f.original.length));
- const input=(f.clock||f.key==='time')?clockInputs(f,'side'):f.key==='md'?monthInputs(f,'side'):
+ const payment=hasPaymentEditor(f);
+ const input=f.paragraphText?paragraphEditor(f,'val'):payment?paymentEditor(f,'side'):(f.clock||f.key==='time')?clockInputs(f,'side'):f.key==='md'?monthInputs(f,'side'):
   '<input id="val" class="value" maxlength="'+limit+'" value="'+esc(f.value)+'">';
- const segmented=f.key==='md'||(f.clock&&(!f.statusMode||f.statusMode==='custom'));
- return '<div class="control"><label for="'+(segmented?(f.key==='md'?'sideMonth':'sideHour'):'val')+'">替换为</label>'+
-  '<div class="replacementBox'+(segmented?' segmented':'')+'">'+input+resetTextButton(f,true)+'</div></div>';
+ const segmented=payment||f.key==='md'||(f.clock&&(!f.statusMode||f.statusMode==='custom'));
+ return '<div class="control"><label for="'+(payment?'sidePaymentYear':segmented?(f.key==='md'?'sideMonth':'sideHour'):'val')+'">替换为</label>'+
+  '<div class="replacementBox'+(segmented?' segmented':'')+'">'+input+resetTextButton(f,true)+'</div>'+(f.paragraphText?(f.paragraphText.keepSourceLines||f.wrappedRows.some(r=>/[*＊]{2,}/.test(r.original))?'<p class="hint">请保留原有换行和每行的遮罩星号。</p>':'<p class="hint">可手动换行，超出原有行数时末行显示省略号。</p>'):'')+'</div>';
 }
 document.addEventListener('click',e=>{
  const button=e.target.closest('[data-reset]');if(!button)return;

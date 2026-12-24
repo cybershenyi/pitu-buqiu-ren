@@ -137,7 +137,8 @@
   // AppKit consumes mouse-up on drop. WKWebView may then skip the next
   // pointerdown, while still delivering ordinary mouse events.
   card.addEventListener('mousedown',down=>{
-   if(down.button!==0||down.target.closest('button'))return;
+   const button=down.target.closest('button');
+   if(down.button!==0||(button&&button!==card))return;
    const gesture=new AbortController();
    const options={capture:true,signal:gesture.signal};
    const stop=()=>gesture.abort();
@@ -154,6 +155,7 @@
  window.desktopFiles={
   systemFonts:/Mac/.test(navigator.platform)?()=>run('system_fonts'):undefined,
   ...(/Mac/.test(navigator.platform)?{
+   systemFontBytes:(names,preferredFile)=>run('system_font_bytes',{names,preferredFile}),
    bindExportDrag,
    dragQuickExport
   }:{}),

@@ -31,8 +31,8 @@ function billLines(tsv,sx,sy){
  }
  return Array.from(lines.values(),words=>({...union(words),words,text:words.map(w=>w.text).join('').normalize('NFKC').replace(/\s/g,''),confidence:words.reduce((sum,w)=>sum+w.confidence,0)/words.length}));
 }
-function readInkLine(im,r,original,key){
- const pad=Math.max(2,Math.ceil(r.h*.12)),x=Math.max(0,Math.floor(r.x)-pad),y=Math.max(0,Math.floor(r.y)-pad);
+function readInkLine(im,r,original,key,pad=Math.max(2,Math.ceil(r.h*.12))){
+ const x=Math.max(0,Math.floor(r.x)-pad),y=Math.max(0,Math.floor(r.y)-pad);
  const c=makeCanvas(Math.min(im.width-x,Math.ceil(r.x+r.w)+pad-x),Math.min(im.height-y,Math.ceil(r.y+r.h)+pad-y));
  const ctx=c.getContext('2d',{willReadFrequently:true});ctx.drawImage(im,-x,-y);
  const pixels=ctx.getImageData(0,0,c.width,c.height).data,hist=new Uint32Array(256);
@@ -55,6 +55,191 @@ function readInkLine(im,r,original,key){
  }
  const hex=g=>'#'+g.toString(16).padStart(2,'0').repeat(3);
  return {field:{x:x+l,y:y+t,w:right-l+1,h:b-t+1,original,key,color:hex(fg),bg:hex(bg)},columns,colored:colored/Math.max(1,count)};
+}
+// Tight horizontal ink runs also expose punctuation that line OCR confuses with letters.
+const symbolInkCache=new WeakMap();
+function symbolInk(im,box){
+ let cache=symbolInkCache.get(im);
+ if(!cache){cache=new Map();symbolInkCache.set(im,cache)}
+ const id=[box.x,box.y,box.w,box.h,box.bg,box.refColor||box.color].join('/');
+ if(cache.has(id))return cache.get(id);
+ const {width,height,data}=ticketRegion(im,box);
+ const bg=parseInt(box.bg.slice(3,5),16),fg=parseInt((box.refColor||box.color).slice(3,5),16);
+ const alpha=(x,y)=>Math.max(0,Math.min(1,(data[(y*width+x)*4+1]-bg)/(fg-bg)));
+ const runs=[];
+ for(let x=0;x<width;x++){
+  let top=height,end=0;
+  for(let y=0;y<height;y++)if(alpha(x,y)>.5){top=Math.min(top,y);end=y+1}
+  if(end<=top)continue;
+  const last=runs.at(-1);
+  if(last?.right===x){last.right++;last.y=Math.min(last.y,top);last.bottom=Math.max(last.bottom,end)}
+  else runs.push({x,right:x+1,y:top,bottom:end});
+ }
+ const result={runs,alpha};
+ if(cache.size>=128)cache.clear();
+ cache.set(id,result);return result;
+}
+function yenInk(im,box){
+ const {runs,alpha}=symbolInk(im,box),glyph=runs[0];
+ if(!glyph||runs.length<2)return null;
+ const w=glyph.right-glyph.x,h=glyph.bottom-glyph.y;
+ if(w<5||h<8||w/h<.45||w/h>1.2)return null;
+ let bands=0,wide=false;
+ for(let y=glyph.y+Math.ceil(h*.48);y<glyph.bottom;y++){
+  let span=0,longest=0;
+  for(let x=glyph.x;x<glyph.right;x++){span=alpha(x,y)>.5?span+1:0;longest=Math.max(span,longest)}
+  const bar=longest>=Math.ceil(w*.57);
+  if(bar&&!wide)bands++;
+  wide=bar;
+ }
+ return bands===2?glyph:null;
+}
+function maskInk(im,box,expected){
+ const {runs,alpha}=symbolInk(im,box),groups=[];
+ for(const run of runs){
+  const h=run.bottom-run.y,w=run.right-run.x;
+  if(h<box.h*.21||h>box.h*.52||w<h*.65||w>h*1.42||run.y>box.h*.47||run.bottom>box.h*.76)continue;
+  // The arms cross in the middle but leave the four corners substantially clear.
+  const corners=[[run.x,run.y],[run.right-1,run.y],[run.x,run.bottom-1],[run.right-1,run.bottom-1]];
+  if(corners.filter(([x,y])=>alpha(x,y)>.5).length>1||alpha(run.x+Math.floor(w/2),run.y+Math.floor(h/2))<.5)continue;
+  const group=groups.at(-1),prev=group?.last,gap=prev?run.x-prev.right:Infinity;
+  if(prev&&gap>=0&&gap<w*.95&&Math.abs(prev.y-run.y)<=1&&Math.abs(prev.bottom-run.bottom)<=1&&Math.abs(prev.right-prev.x-w)<=2){
+   group.last=run;group.right=run.right;group.count++;
+  }else groups.push({...run,count:1,last:run});
+ }
+ const matches=groups.filter(g=>g.count>=2);
+ if(expected&&matches.map(g=>g.count).join()!==expected.join())return [];
+ return matches;
+}
+function normalizedMoneyOcr(im,field){
+ const text=field.original.normalize('NFKC').replace(/\s/g,'');
+ return /^[¥Yy](?:\d+|\d{1,3}(?:,\d{3})+)\.\d{2}$/.test(text)&&yenInk(im,field)?'¥'+text.slice(1):null;
+}
+async function readXianyuOrder(d,im,lines,text){
+ if(d.system!=='iOS'||!/订单编号/.test(text)||!/成交价/.test(text)||!(/确认收货/.test(text)&&/收货地址|买家昵称/.test(text)))return false;
+ Object.assign(d,{app:'闲鱼',layout:'订单详情',ocrRead:true,theme:'浅色',fieldLayout:true});
+ const deal=lines.find(l=>/^成交价/.test(l.text)&&l.x<d.w*.24);
+ const service=lines.find(l=>/24小时发货|不满意包退/.test(l.text)&&l.y<deal?.y&&l.x>d.w*.25);
+ async function price(key,role,row,search){
+  let ink=row&&readInkLine(im,row,row.text,key);
+  let original=ink&&normalizedMoneyOcr(im,ink.field);
+  if(!original&&search){
+   ink=readInkLine(im,search,'',key,1);
+   const field=ink?.field;
+   const yen=field&&yenInk(im,field);
+   if(yen){
+    const x=field.x+yen.right+1,w=field.x+field.w-x;
+    const result=await readBodyValue(im,{...field,x,w},'0123456789,.',42,60).catch(()=>null);
+    if(/^(?:\d+|\d{1,3}(?:,\d{3})+)\.\d{2}$/.test(result?.text||''))original='¥'+result.text;
+   }
+  }
+  if(!original)return;
+  const f=await prepareAnnotation(d,{...ink.field,original,font:'xianyuBeta',role,defaultAlign:'right'});
+  d.fields.push(f);return f;
+ }
+ const priceLine=(top,bottom)=>lines.find(l=>l.y>=top&&l.y<bottom&&l.x>d.w*.6&&/^[¥Yy][\d,.]+$/.test(l.text));
+ if(deal)await price('dealPrice','成交价',priceLine(deal.y-deal.h*.5,deal.y+deal.h),{x:d.w*.73,y:deal.y,w:d.w*.178,h:deal.h});
+ const listing=service&&await price('listingPrice','商品单价',
+  priceLine(service.y-3.6*service.h,service.y),
+  {x:d.w*.825,y:service.y-3.3*service.h,w:d.w*.117,h:service.h*2.9});
+ if(listing&&service){
+  const x=Math.round(service.x-listing.h*.25),right=Math.floor(listing.x-listing.h*.3);
+  const y=Math.round(listing.y-listing.h*.35),bottom=Math.floor(service.y-listing.h*.12);
+  const tile=makeCanvas(right-x,bottom-y);
+  tile.getContext('2d').drawImage(im,x,y,tile.width,tile.height,0,0,tile.width,tile.height);
+  const blob=await blobOf(tile,'image/png');
+  const rows=billLines(await readBillText(await blob.arrayBuffer()).catch(()=>''),1,1)
+   .filter(r=>/\p{Script=Han}/u.test(r.text)&&r.confidence>=55).sort((a,b)=>a.y-b.y);
+  const title=rows.map(row=>readInkLine(im,{...row,x:row.x+x,y:row.y+y},row.text,'productTitle',2)?.field).filter(Boolean);
+  if(title.length){
+   const raw={...title[0],original:title.map(r=>r.original).join(''),font:'pf',role:'宝贝标题'};
+   if(title.length>1){raw.wrappedRows=title;raw.paragraphText={width:Math.max(...title.map(r=>r.w))+4}}
+   d.fields.push(await prepareAnnotation(d,raw));
+  }
+ }
+ for(const label of lines.filter(l=>l.x<d.w*.25&&/^(?:订单编号|支付宝交易号|下单时间|付款时间|发货时间)$/.test(l.text))){
+  const row=lines.find(l=>l.x>d.w*.3&&Math.abs(l.y+l.h/2-label.y-label.h/2)<label.h*.55&&/^\d/.test(l.text));
+  if(!row)continue;
+  const date=/时间$/.test(label.text);
+  const original=date?row.text.replace(/^(\d{4})[-–](\d{2})[-–](\d{2})(?=\d{2}:)/,'$1–$2–$3 '):row.words[0].text;
+  if(date?!/^\d{4}–\d{2}–\d{2} \d{2}:\d{2}:\d{2}$/.test(original):!/^\d{12,32}$/.test(original))continue;
+  const field=readInkLine(im,date?row:row.words[0],original,'xianyuDetail'+d.fields.length)?.field;
+  if(!field)continue;
+  const tail=label.text==='支付宝交易号'&&lines.find(l=>/^\d{1,8}$/.test(l.text)&&l.y>row.y+row.h&&l.y-row.y<Math.max(row.h,label.h)*2.5&&Math.abs(l.x+l.w-field.x-field.w)<field.h*.4);
+  const wrapped=tail&&readInkLine(im,tail,tail.text,field.key)?.field;
+  const raw=wrapped?{...field,original:field.original+wrapped.original,wrappedRows:[field,wrapped]}:field;
+  d.fields.push(await prepareAnnotation(d,{...raw,font:'sfDisplay',role:label.text,defaultAlign:'right'}));
+ }
+ const address=lines.find(l=>l.text==='收货地址'&&l.x<d.w*.25);
+ if(address){
+  const labelY=address.y+address.h/2;
+  const copy=lines.find(l=>l.text==='复制'&&l.x>d.w*.83&&Math.abs(l.y+l.h/2-labelY)<address.h*.6);
+  const right=copy?copy.x-address.h*.65:d.w*.835;
+  const x=address.x+address.w+address.h;
+  const boxes=[{x,y:address.y-address.h*.12,w:right-x,h:address.h*1.23},
+   {x,y:address.y+address.h*1.45,w:right-x,h:address.h*1.15}];
+  const rows=[];
+  for(const box of boxes){
+   const row=readInkLine(im,box,'','xianyuAddress')?.field;
+   const hint=row&&lines.find(l=>Math.abs(l.y+l.h/2-row.y-row.h/2)<row.h*.55&&l.x>=row.x-row.h*.2&&l.x<row.x+row.h)?.text;
+   const fixed=row&&await recoverMaskedOcr(im,row,hint);
+   if(fixed)rows.push({...row,...fixed,original:fixed.original||'*'.repeat(maskInk(im,row).reduce((n,g)=>n+g.count,0))});
+  }
+  if(rows.length){
+   const field={...rows[0],original:rows.map(r=>r.original).join(''),font:'pf',role:'收货地址',defaultAlign:'right'};
+   if(rows.length>1){field.wrappedRows=rows;field.paragraphText={width:Math.max(...rows.map(r=>r.w))+4,keepSourceLines:true}}
+   field.sourceMaskUnverified=rows.some(r=>r.sourceMaskUnverified);
+   d.fields.push(await prepareAnnotation(d,field));
+  }
+ }
+ // The buyer value is sometimes omitted entirely by full-page OCR.
+ const buyer=lines.find(l=>l.text==='买家昵称'&&l.x<d.w*.25);
+ if(buyer){
+  const r={x:Math.round(d.w*.62),y:buyer.y,w:Math.round(d.w*.31),h:buyer.h};
+  const ink=readInkLine(im,r,'','xianyuBuyer');
+  if(ink){
+   const fixed=await recoverMaskedOcr(im,ink.field);
+   if(fixed?.original)d.fields.push(await prepareAnnotation(d,{...ink.field,...fixed,role:'买家昵称',font:'pf',defaultAlign:'right'}));
+  }
+ }
+ return true;
+}
+async function recoverMaskedOcr(im,field,addressText=''){
+ const expected=field.original.match(/[*＊]+/g)?.map(s=>s.length)||[];
+ const groups=maskInk(im,field);
+ if(!groups.length)return null;
+ if(expected.join()===groups.map(g=>g.count).join())return {original:field.original.replace(/＊/g,'*')};
+ // Read only visible words and digits. The masked characters come directly from the image.
+ const {runs,alpha}=symbolInk(im,field);
+ const sentinels=[...groups,{x:field.w,right:field.w,count:0}];
+ let original='',left=0;
+ for(const [index,group] of sentinels.entries()){
+  const visible=runs.filter(r=>r.x>=left&&r.right<=group.x);
+  if(visible.length){
+   const top=Math.min(...visible.map(r=>r.y)),bottom=Math.max(...visible.map(r=>r.bottom));
+   const x=visible[0].x,w=visible.at(-1).right-x;
+   const singlePunctuation=visible.length===1&&w<field.h*.25&&
+    Array.from({length:bottom-top},(_,i)=>i+top).some(y=>Array.from({length:w},(_,j)=>alpha(x+j,y)).every(a=>a<.5));
+   const phone=addressText&&groups.length===2&&groups[1].count===4;
+   const read=async(r,whitelist='')=>(await readBodyValue(im,r,whitelist,42,55).catch(()=>null))?.text;
+   const bounds={x:field.x+x,y:field.y+top,w,h:bottom-top,bg:field.bg};
+   let visibleText;
+   if(phone&&index===1&&visible.length===3){
+    visibleText=(await read(bounds,'0123456789'))||/[*＊](1\d{2})[*＊]{4}/.exec(addressText)?.[1];
+    if(!/^1\d{2}$/.test(visibleText||''))return {sourceMaskUnverified:true};
+    visibleText=' '+visibleText;
+   }else if(phone&&index===2&&visible.length>4&&visible[4].x-visible[3].right>field.h*.3){
+    const number=await read({...bounds,w:visible[3].right-x},'0123456789');
+    const rest=await read({...bounds,x:field.x+visible[4].x,w:visible.at(-1).right-visible[4].x});
+    if(!/^\d{4}$/.test(number||'')||!rest)return {sourceMaskUnverified:true};
+    visibleText=number+' '+rest;
+   }else visibleText=singlePunctuation?'!':await read(bounds);
+   if(!visibleText||/[*＊]/.test(visibleText))return {sourceMaskUnverified:true};
+   original+=visibleText;
+  }
+  original+='*'.repeat(group.count);left=group.right;
+ }
+ return /[\p{L}\p{N}]/u.test(original)?{original}:{sourceMaskUnverified:true};
 }
 function editableScreenshotLines(lines,im){
  const w=im.width;
@@ -119,7 +304,8 @@ async function readBlueHeader(d,im){
 }
 
 async function detectBill(d,im,psdTraining){
- if(await detectTicket(d,im)||await detectBluePayment(d,im)||await readBlueHeader(d,im)){
+ const knownHeader=await detectTicket(d,im)||await detectBluePayment(d,im)||await readBlueHeader(d,im);
+ if(knownHeader&&d.recognitionMode!=='ocr'){
   if(!d.status&&!d.shortRide)await detectStatusClock(d,im,[]);
   return;
  }
@@ -127,6 +313,15 @@ async function detectBill(d,im,psdTraining){
  ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(im,0,0,c.width,c.height);
  const data=await (await blobOf(c,'image/png')).arrayBuffer();
  const lines=editableScreenshotLines(billLines(await readBillText(data),d.w/c.width,d.h/c.height),im).flatMap(l=>splitBillDetails(l,d.w));
+ try{
+  if(knownHeader){
+   if(!d.status&&!d.shortRide)await detectStatusClock(d,im,lines);
+  }else await classifyBillLines(d,im,lines,psdTraining);
+ }finally{
+  if(d.recognitionMode==='ocr')await scanUnknownLines(d,im,lines,{review:true});
+ }
+}
+async function classifyBillLines(d,im,lines,psdTraining){
  const reportTitle=lines.find(line=>/^教育部学[籍历]在线验证报告$/.test(line.text));
  if(reportTitle||psdTraining?.correctedReport)d.reportTitle=reportTitle||{y:d.w*.51};
  if(psdTraining?.regions.length)psdTraining.lines=d.reportTitle?lines.filter(line=>line.y>=d.reportTitle.y):lines;
@@ -139,10 +334,15 @@ async function detectBill(d,im,psdTraining){
  if(callHistory&&(d.system==='iOS'||d.device==='苹果'||/个人收藏[\s\S]*拨号键盘/.test(text))){
   Object.assign(d,{app:'电话',system:'iOS',device:'苹果',layout:'联系人 · 通话记录',fieldLayout:true,ocrRead:true,evidence:'通话记录版式匹配'});
   await detectStatusClock(d,im,lines);
-  await scanUnknownLines(d,im,lines);
+  if(d.recognitionMode!=='ocr')await scanUnknownLines(d,im,lines);
   return;
  }
 
+ if(await readXianyuOrder(d,im,lines,text)){
+  await detectStatusClock(d,im,lines);
+  if(d.recognitionMode!=='ocr')await scanUnknownLines(d,im,lines);
+  return;
+ }
  if(await scanWechatTransfers(d,im,lines)||await scanPlainWechatChat(d,im,lines)){await detectStatusClock(d,im,lines);return}
  await readAlipayReward(d,im,lines,psdTraining?.reward);
  if(/起点[:：]/.test(text)&&/终点[:：]/.test(text))await document.fonts.load(canvasFont('barlowSCRegular'));
@@ -157,11 +357,16 @@ async function detectBill(d,im,psdTraining){
  const refundBill=!ali&&/全部账单/.test(text)&&/退款记录/.test(text)
   &&lines.filter(l=>l.x<d.w*.24&&/^(当前状态|商户全称|收单机构)$/.test(l.text)).length===3;
  const wx=merchantProfile||refundBill||/财付通|零钱|微信支付|零钱明细|群收款|申请转账电子凭证|查看往来交易|商家小程序|可在支持的商户扫码退款/.test(text)||(!ali&&/账单服务|转账单号/.test(text))||(/外语凭证|外币凭证|标价/.test(text)&&/商户全称/.test(text)&&/交易单号|易单号/.test(text));
- if(wx===ali||!/(账单|交易|付款|支付成功|转账)/.test(text)){await detectStatusClock(d,im,lines);await scanUnknownLines(d,im,lines);return}
+ if(wx===ali||!/(账单|交易|付款|支付成功|转账)/.test(text)){await detectStatusClock(d,im,lines);if(d.recognitionMode!=='ocr')await scanUnknownLines(d,im,lines);return}
  d.ocrRead=true;d.app=wx?'微信':'支付宝';d.evidence=d.evidence||'系统待复核';
  if(ali&&(psdTraining?.uniformBill||psdTraining?.reward?.uniformBill||d.system==='iOS'&&/中国光大银行信用购/.test(text)&&/美团App/i.test(text)&&/收款方全称/.test(text)))d.uniformBillFont=true;
  const exchange=wx&&lines.some(l=>/^(?:市场)?汇率$/.test(l.text))&&/标价/.test(text);
  if(exchange&&!statusGeometry(im)){d.croppedBill=true;d.device=d.system='待确认';d.evidence='微信外币账单 · 状态栏不可见'}
+ const alipayDetails=ali&&d.system==='iOS'&&lines.some(l=>l.text==='账单详情'&&l.y<d.h*.2);
+ if(alipayDetails){
+  await recoverAlipayLabels(d,im,lines);
+  if(!d.layout){d.layout='消费账单详情';d.fieldLayout=true}
+ }
  const money=lines.filter(l=>l.y<d.h*.64&&Math.abs(l.x+l.w/2-d.w/2)<d.w*.18&&l.y>d.h*.015&&l.h>d.w*.035&&(/^[+−–—-]?[\d,.]{3,17}$/.test(l.text)||/^[+−–—-]?[\dA-Za-z/,]{1,14}\.[\dOoIl]{2}$/.test(l.text))).sort((a,b)=>b.h-a.h);
  if(money.length===1||(money.length>1&&money[0].h>money[1].h*1.3)){
   const l=money[0],s=l.text.replace(/^[−–—-]/,wx?'−':'-'),ink=readInkLine(im,l,s,'amount');
@@ -194,8 +399,9 @@ async function detectBill(d,im,psdTraining){
    }
   }
  }
- if(!money.length&&!d.fields.some(f=>f.key==='amount')){
-  const ink=await locateBillAmount(d,im,lines);
+ if(!d.fields.some(f=>f.key==='amount')){
+  const status=alipayDetails&&alipayBillStatus(d,lines);
+  const ink=await locateBillAmount(d,im,lines,status);
   if(ink){
    if(wx)ink.field.original=ink.field.original.replace(/^-/,'−');
    d.theme=parseInt(ink.field.bg.slice(1,3),16)<128?'深色':'浅色';
@@ -204,8 +410,9 @@ async function detectBill(d,im,psdTraining){
  }
  for(const l of lines){
   const date=l.text.match(/^(?:创建时间|支付时间|转账时间|交易时间)?(\d{4}(?:年\d{1,2}月\d{1,2}日|-\d{1,2}-\d{1,2}))(\d{1,2}:\d{2}:\d{2})$/);
+  if(alipayDetails&&readAlipayPaymentTime(d,im,lines,l))continue;
   const receiptRow=lines.some(label=>label.text==='收款时间'&&label.x<l.x&&sameTextRow(label,l));
-  if(date&&!receiptRow&&l.confidence>=70&&!d.dateParts){
+  if(date&&!receiptRow&&l.confidence>=70&&!d.dateParts&&!d.fields.some(f=>f.key===fullPaymentKey)){
    const [,day,time]=date,ink=readInkLine(im,l,day+time,'date');if(!ink)continue;
    const run=ink.columns.slice(-(day.length+time.length));
    if(run.length===day.length+time.length){
@@ -248,7 +455,7 @@ async function detectBill(d,im,psdTraining){
  if(exchange)await readExchangeFields(d,im,lines);
  if(!d.croppedBill)await detectStatusClock(d,im,lines);
 }
-const billDetailLabels=/^(创建时间|订单号|零钱余额|收款方式|对方账户|转账备注|标价|市场汇率|汇率|当前状态|交易状态|商品(?:说明|名称)?|商[户家](?:全称|名称|单号|订单号)|收单机构|支付方式|付款方式|收款方(?:全称|备注)|交易(?:类型|说明)|备注|付款说明|转账说明|收款时间|支付时间|交易时间|转账时间|交易单号|转账单号)$/;
+const billDetailLabels=/^(创建时间|订单号|订单金额|(?:[\p{Script=Han}]{0,12}立减金?|优惠金额|优惠券|优惠|折扣)|清算机构|零钱余额|收款方式|对方账户|转账备注|标价|市场汇率|汇率|当前状态|交易状态|商品(?:说明|名称)?|商[户家](?:全称|名称|单号|订单号)|收单机构|支付方式|付款方式|收款方(?:全称|备注)|交易(?:类型|说明)|备注|付款说明|转账说明|收款时间|支付时间|交易时间|转账时间|交易单号|转账单号)$/u;
 function splitBillDetails(line,width){
  if(line.words.length<2||line.x>width*.24)return [line];
  for(let i=1;i<line.words.length;i++){
@@ -257,6 +464,43 @@ function splitBillDetails(line,width){
   return [line.words.slice(0,i),line.words.slice(i)].map(words=>({...union(words),words,text:words.map(w=>w.text).join('').replace(/\s/g,''),confidence:line.confidence}));
  }
  return [line];
+}
+function alipayBillStatus(d,lines){
+ return lines.find(l=>l.y>d.h*.23&&l.y<d.h*.49&&Math.abs(l.x+l.w/2-d.w/2)<d.w*.1&&
+  /^(交易成功|支付成功|自动扣款成功|退款成功|交易关闭|还款成功)$/.test(l.text));
+}
+async function recoverAlipayLabels(d,im,lines){
+ const status=alipayBillStatus(d,lines);
+ const bottom=lines.find(l=>l.x<d.w*.24&&/^(账单管理|推荐服务)$/.test(l.text))?.y??d.h;
+ const right=lines.filter(l=>l.x>=d.w*.245&&l.x<d.w*.49&&l.y>(status?status.y+status.h:d.h*.34)&&l.y<bottom&&
+  l.h>=d.w*.015&&l.h<=d.w*.06&&
+  (l.confidence>=55||/^[+−–—-]?[0-9A-Za-z,()]+\.[0-9]{2}$/.test(l.text)));
+ for(const line of right){
+  if(lines.some(l=>l.x<d.w*.24&&billDetailLabels.test(l.text)&&sameTextRow(l,line)))continue;
+  const x=Math.floor(d.w*.052),edge=Math.min(line.x-line.h*.3,d.w*.29);
+  const bounds={x,y:Math.floor(line.y-line.h*.23),w:Math.floor(edge-x),h:Math.ceil(line.h*1.47)};
+  const ink=readInkLine(im,bounds,'','detailLabel');
+  if(!ink||ink.field.h<line.h*.48||ink.field.h>line.h*1.4)continue;
+  const numeric=/^[+−–—-]?[0-9A-Za-z,()]+\.[0-9]{2}$/.test(line.text);
+  for(const height of numeric?[40,52,32]:[40]){
+   const read=await readBodyValue(im,ink.field,'',height,58).catch(()=>null);
+   if(read&&billDetailLabels.test(read.text)){
+    lines.push({...ink.field,text:read.text,confidence:read.confidence,words:[]});
+    break;
+   }
+  }
+ }
+}
+function readAlipayPaymentTime(d,im,lines,line){
+ if(d.fields.some(f=>f.key===fullPaymentKey))return false;
+ const label=lines.find(l=>l.text==='支付时间'&&l.x<line.x&&sameTextRow(l,line));
+ const text=line.text.replace(/[−—]/g,'–').replace(/^(\d{4}[-–]\d{2}[-–]\d{2})(?=\d{2}:)/,'$1 ');
+ const parts=fullPaymentParts(text);
+ if(!label||!parts||!validDay(parts[1]+parts[3]+parts[5])||line.confidence<70)return false;
+ const ink=readInkLine(im,line,text,fullPaymentKey);
+ if(!ink)return false;
+ d.fields.push(prepare({...ink.field,role:'支付时间',font:'sfDisplay',stableNumericRow:true},d));
+ return true;
 }
 function alipayOrderKey(label){
  if(label==='订单号')return 'order';
@@ -474,13 +718,39 @@ function alipayTrailingArrow(im,field){
   w:arrow.right-arrow.left+2,h:arrow.bottom-arrow.top+3,original:'',locked:true,bg:field.bg}};
 }
 
+function joinAlipayHeaderText(d,lines,limit){
+ const rows=[];
+ const eligible=lines.filter(l=>l.y+l.h<limit&&limit-l.y-l.h<d.w*.19&&
+  l.x>d.w*.10&&l.x+l.w<d.w*.90&&/[\p{L}]/u.test(l.text)&&l.confidence>=52)
+  .sort((a,b)=>a.x-b.x);
+ for(const line of eligible){
+  const row=rows.find(group=>{
+   const prev=group.at(-1),gap=line.x-prev.x-prev.w;
+   return gap>=-prev.h*.5&&gap<prev.h*.65&&sameTextRow(line,prev);
+  });
+  if(row)row.push(line);
+  else rows.push([line]);
+ }
+ return rows.map(parts=>parts.length===1?parts[0]:{
+  ...union(parts),words:parts.flatMap(l=>l.words),text:parts.map(l=>l.text).join(''),
+  confidence:parts.reduce((sum,l)=>sum+l.confidence,0)/parts.length,parts,
+ }).filter(l=>Math.abs(l.x+l.w/2-d.w/2)<d.w*.12&&l.text.length>=2).sort((a,b)=>b.y-a.y)[0];
+}
 async function readBillBody(d,im,lines){
  const flat=lines.slice().sort((a,b)=>a.y-b.y);
  const labels=flat.filter(l=>l.x<d.w*.24&&billDetailLabels.test(l.text));
  const amount=d.fields.find(f=>f.key==='amount'),first=labels[0];
- if(!first&&!amount)return;
+ if(!first&&!amount&&!(d.app==='支付宝'&&alipayBillStatus(d,flat)))return;
  const end=flat.find(l=>first&&l.y>first.y&&l.x<d.w*.28&&/^(账单服务|交易服务|账单管理|商家小程序|商家电子小票|收款方服务)$/.test(l.text))?.y??d.h;
- const heading=amount&&flat.filter(l=>l.y+l.h<amount.y&&amount.y-(l.y+l.h)<d.w*.19&&Math.abs(l.x+l.w/2-d.w/2)<d.w*.12&&l.text.length>=2&&l.confidence>=52).at(-1);
+ const status=d.app==='支付宝'&&alipayBillStatus(d,flat);
+ const headingLimit=amount?.y??(status?status.y-d.w*.10:0);
+ const heading=headingLimit&&(d.app==='支付宝'?joinAlipayHeaderText(d,flat,headingLimit):
+  flat.filter(l=>l.y+l.h<headingLimit&&headingLimit-(l.y+l.h)<d.w*.19&&Math.abs(l.x+l.w/2-d.w/2)<d.w*.12&&l.text.length>=2&&l.confidence>=52).at(-1));
+ if(heading?.parts){
+  const used=new Set(heading.parts);
+  for(let i=flat.length-1;i>=0;i--)if(used.has(flat[i]))flat.splice(i,1);
+  flat.push(heading);
+ }
  const avatar=findBillAvatar(d,im);
  const beside=avatar&&avatar.x<d.w*.22&&flat.find(l=>l.x>=avatar.x+avatar.size*.9&&l.x<avatar.x+avatar.size+d.w*.1&&Math.abs(l.y+l.h/2-avatar.y-avatar.size/2)<avatar.size*.32&&l.text.length>=2);
  // Short values can disappear completely in full-page OCR. Read their
@@ -573,11 +843,32 @@ async function readBillBody(d,im,lines){
   // adjacent side bearings before measuring ink and re-reading this line.
   const margin=line.h*.42;
   const start=line===beside?Math.max(line.x-margin,avatar.x+avatar.size+d.w*.012):line.x-margin;
-  const ink=readInkLine(im,{...line,x:start,w:line.x+line.w+margin-start},line.text,'body'+d.mainText.length);if(!ink||ink.colored>.25)continue;
+  const detailAmount=d.app==='支付宝'&&d.system==='iOS'&&!wrap&&(/^(订单金额|优惠金额|.*立减金?|优惠券|优惠|折扣)$/.test(role));
+  const ink=readInkLine(im,{...line,x:start,w:line.x+line.w+margin-start},line.text,'body'+d.mainText.length);
+  if(!ink||ink.colored>.25&&!detailAmount)continue;
   const f=ink.field;
   const contrast=Math.abs(parseInt(f.bg.slice(1,3),16)-parseInt(f.color.slice(1,3),16));
   if(contrast<90)continue;
-  const refined=await readBodyValue(im,f);
+  if(detailAmount){
+   if(line.x>d.w*.62||!/[0-9]/.test(line.text)||!/^[-+−–—0-9A-Za-z,./)]+$/.test(line.text)){last=null;continue}
+   const fromLine=line.text.replace(/^[−–—]/,'-');
+   const value=billAmountText.test(fromLine)&&line.confidence>=60&&ink.columns.length===fromLine.length?
+    fromLine:await verifyBillAmount(im,ink,true);
+   if(value){
+    const key=role==='订单金额'?'orderAmount':'discountAmount';
+    const keyId=d.fields.some(field=>field.key===key)?'body'+d.mainText.length:key;
+    const field=prepare({...preserveColoredInk(im,f),key:keyId,original:value,role:role==='订单金额'?role:'优惠金额',font:'sfDisplay',defaultAlign:'left',stableNumericRow:true},d);
+    (keyId===key?d.fields:d.mainText).push(field);
+   }
+   last=null;continue;
+  }
+  let refined=null;
+  if(merchantHeading&&d.app==='支付宝'){
+   if(line.confidence<85){
+    const crop=await readBodyValue(im,f,'',46,70).catch(()=>null);
+    if(crop&&crop.confidence>=line.confidence&&crop.text.length>=Math.ceil(line.text.length*.9))refined=crop;
+   }
+  }else refined=await readBodyValue(im,f).catch(()=>null);
   const text=/^[A-Za-z0-9_-]{2,}$/.test(line.text)&&line.confidence>=85?line.text:refined?.text||line.text;
   if(merchantId&&/^[A-Za-z0-9_-]{4,128}$/.test(text)&&!d.fields.some(f=>f.key==='merchantOrder')){
    const checked=d.device==='小米'&&ink.columns.length!==text.length&&await verifyOcrColumns(im,ink,'0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-');
@@ -751,7 +1042,7 @@ async function readWechatReceivedTransfer(d,im,lines){
  }
  d.fields.push(currency,amount);
  (d.ticketGroups||=[]).push({parts:[currencyRaw,{...number,key:'amount'}],center:true});
- await scanUnknownLines(d,im,lines.filter(l=>l.y>d.w*.11&&![heading,money,details].includes(l)));
+ if(d.recognitionMode!=='ocr')await scanUnknownLines(d,im,lines.filter(l=>l.y>d.w*.11&&![heading,money,details].includes(l)));
  return true;
 }
 function sameTextRow(a,b) {
@@ -905,20 +1196,22 @@ function amountConnectedInkRuns(im,field,fg,bg){
  return runs.sort((a,b)=>a.center-b.center);
 }
 const billAmountText=/^[+−-]?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)\.[0-9]{2}$/;
-async function verifyBillAmount(im,ink){
+async function verifyBillAmount(im,ink,labeledDetail=false){
  const {field,columns}=ink;
  if(field.h<12||field.h>250||columns.length<4||columns.length>19)return null;
- const votes=new Set();
- for(const height of [36,44,40,30,26]){
-  const result=await readBodyValue(im,field,'0123456789,.-+',height,65).catch(()=>null);
+ const votes=new Map();
+ const heights=labeledDetail?[24,52,36,44,40,30]:[36,44,40,30,26];
+ for(const height of heights){
+  const result=await readBodyValue(im,field,'0123456789,.-+',height,labeledDetail?45:65).catch(()=>null);
   if(!result||!billAmountText.test(result.text))continue;
   const value=restoreBillAmountGrouping(im,ink,result.text);
   if(value.length!==columns.length){
    const fg=parseInt(field.color.slice(3,5),16),bg=parseInt(field.bg.slice(3,5),16);
    if(Math.abs(fg-bg)<65||amountConnectedInkRuns(im,field,fg,bg).length!==value.length)continue;
   }
-  if(votes.has(value))return value;
-  votes.add(value);
+  const previous=votes.get(value);
+  if(previous!==undefined&&(!labeledDetail||Math.max(previous,result.confidence)>=70))return value;
+  votes.set(value,Math.max(previous??0,result.confidence));
  }
  return null;
 }
@@ -934,13 +1227,13 @@ async function retryAlipayAmountGrouping(im,ink,value){
  }
  return grouped;
 }
-async function locateBillAmount(d,im,lines){
+async function locateBillAmount(d,im,lines,status=null){
  // Anchor the search above the bill details even when OCR returned no
  // line for the amount. Look for a centered row of large, isolated ink.
  const labels=lines.filter(l=>l.x<d.w*.24&&l.y>d.h*.27&&l.y<d.h*.7&&billDetailLabels.test(l.text));
- if(labels.length<2)return null;
- const x=Math.floor(d.w*.14),y=Math.floor(d.h*.17),w=d.w-2*x;
- const h=Math.floor(Math.min(d.h*.45,...labels.map(l=>l.y))-d.w*.015)-y;
+ if(labels.length<2&&!status)return null;
+ const x=Math.floor(d.w*.14),y=Math.floor(status?status.y-d.w*.16:d.h*.17),w=d.w-2*x;
+ const h=Math.floor(Math.min(status?.y??d.h*.45,...labels.map(l=>l.y))-d.w*.015)-y;
  if(h<d.w*.06)return null;
  const {data}=ticketRegion(im,{x,y,w,h}),bands=[];
  for(let row=0;row<h;row++){

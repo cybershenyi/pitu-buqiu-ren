@@ -193,7 +193,7 @@ function openInline(clientX=null){
  $('.inlineEdit')?.remove();
  const box=document.createElement('div');box.className='inlineEdit';
  box.anchorX=Number.isFinite(clientX)?clientX-b.parentElement.getBoundingClientRect().left:null;
- box.innerHTML=hasAmountParts(f)?amountInlineHTML(f):(f.clock||f.key==='time')?clockInputs(f,'inline'):f.key==='md'?monthInputs(f,'inline'):('<input id="inlineValue" aria-label="画布旁替换文字" value="'+esc(f.value)+'">');
+ box.innerHTML=f.paragraphText?paragraphEditor(f,'inlineValue'):hasPaymentEditor(f)?paymentEditor(f,'inline'):hasAmountParts(f)?amountInlineHTML(f):(f.clock||f.key==='time')?clockInputs(f,'inline'):f.key==='md'?monthInputs(f,'inline'):('<input id="inlineValue" aria-label="画布旁替换文字" value="'+esc(f.value)+'">');
  const unit=/^[+−－-]?[\d,.]+\s*[元倍场笔件张次份个%％]+$/u.test(f.original);
  if(unit){
   box.classList.add('unitPopup');
@@ -207,19 +207,22 @@ function openInline(clientX=null){
  if(originalDescription(f)){box.innerHTML+=descriptionControls(f);box.classList.add('descPopup')}
  b.parentElement.append(box);
  bindDescription(box,f);
+ let finishPayment;
  if(f.amountPair)bindPairEditor(box,f);
+ else if(hasPaymentEditor(f))finishPayment=bindPaymentEditor(box,f);
  else if(f.clock||f.key==='time')bindClock(f,'inline');
  else if(f.key==='md')bindMonth(f,'inline');
+ else if(f.paragraphText)bindParagraphEditor($('#inlineValue'),f);
  else $('#inlineValue').oninput=e=>syncValue(e.target.value);
  if(['order','merchantOrder'].includes(f.key))box.classList.add('orderInline');
  if(!f.amountPair&&hasAmountParts(f)){box.classList.add('amountPopup');bindAmountParts(f)}
  decorateInputs();positionInline(box);
- const target=!f.amountPair&&hasAmountParts(f)&&!$('#amountPart1').disabled?$('#amountPart1'):box.querySelector('input');const focus=box.querySelector('[data-piece="name"]:not(:disabled)')||target;focus.focus({preventScroll:true});focus.select();
- const owner=doc();box.finish=()=>{finishAmount(owner,f);finishBillDate(owner,f)};
+ const target=!f.amountPair&&hasAmountParts(f)&&!$('#amountPart1').disabled?$('#amountPart1'):box.querySelector('input,textarea');const focus=box.querySelector('[data-piece="name"]:not(:disabled)')||target;focus.focus({preventScroll:true});focus.select();
+ const owner=doc();box.finish=()=>{finishPayment?.();finishAmount(owner,f);finishBillDate(owner,f)};
  // Keep WebKit from moving focus to the viewport before click fires.
  box.addEventListener('mousedown',e=>{if(e.target.closest('button'))e.preventDefault()});
  box.onfocusout=e=>{if(e.relatedTarget&&!box.contains(e.relatedTarget))closeInline()};
- box.onkeydown=e=>{if(!e.isComposing&&((e.key==='Enter'&&!e.target.closest('button'))||e.key==='Escape')){e.preventDefault();e.stopPropagation();closeInline()}}
+ box.onkeydown=e=>{if(!e.isComposing&&((e.key==='Enter'&&!e.target.closest('button,textarea'))||e.key==='Escape')){e.preventDefault();e.stopPropagation();closeInline()}}
 }
 let lastDialogTrigger=null,regionTrigger=null;
 function dialogAnchor(el){
@@ -241,7 +244,7 @@ $('#importBtn').onclick=importModal;all('[data-import]').forEach(b=>b.onclick=im
 function readFile(f){return new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(f)})}
 let ocrQueue=Promise.resolve();
 function enqueue(files){importFiles(Array.from(files)).catch(()=>msg('图片导入失败'))}
-async function importFiles(files){
+async function importFiles(files,{restoreExampleAnnotations=false}={}){
  await window.loadLocalProductFonts?.();
  await refreshExternalTraining();
  let psdCount=0;const tasks=[];
@@ -254,16 +257,18 @@ async function importFiles(files){
   ocrQueue=ocrQueue.catch(()=>{}).then(async()=>{
    await new Promise(resolve=>setTimeout(resolve,32));if(!docs.includes(d))return;
    try{
-    d.mime=await sourceMime(file);let match;
-    if(crypto.subtle){const hash=await crypto.subtle.digest('SHA-256',await file.arrayBuffer());const hex=Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join('');d.importHash=hex;if(hex===startupTransfer.hash){Object.assign(d,structuredClone(startupTransfer),{name:file.name,src});restoreTransfer(d);return}match=samples.find(s=>s.hash===hex)}
+    d.mime=await sourceMime(file);
     await referenceReady;
-    if(await applyTraining(d)){restoreRegions(d);return}
-    if(match){const name=d.name;Object.assign(d,init(structuredClone(match)),{name})}
-    else{
+    const hash=crypto.subtle?Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer())),n=>n.toString(16).padStart(2,'0')).join(''):null;
+    try{
+     if(restoreExampleAnnotations&&hash){
+      d.importHash=hash;
+      if(await applyTraining(d)){d.usedProfile=true;return}
+      delete d.importHash;
+     }
+     d.recognitionMode='ocr';
      const guess=candidates(d),brands=new Set(guess.items.map(a=>a.brand));if(guess.label==='宽高匹配'&&brands.size===1){d.device=[...brands][0];d.system=d.device==='苹果'?'iOS':'待确认';d.evidence='尺寸推测 · 待复核'}
-     const psdTraining=await psdTrainingProfile(im);
-     if(psdTraining?.vivoLegacy){d.device='vivo';d.system='Android';d.interfaceFont='汉仪 vivo 定制';d.evidence='已校对的 vivo 旧版状态栏样本'}
-     await detectBill(d,im,psdTraining);await matchDevice(d);
+     await detectBill(d,im);await matchDevice(d);
      if(d.ocrRead&&d.device==='小米'&&d.app==='微信'&&!d.trainedLayout){
       const body=editableFields(d).filter(f=>/^(body|year$|md$|time$|merchantOrder$|order$)/.test(f.key));
       const counts=new Map();
@@ -275,11 +280,13 @@ async function importFiles(files){
        f.px=f.basePx=100*f.h/measure(face,f.original).h;
       }
      }
-     splitTransferHeading(d);await applyPsdFontTraining(d,im,psdTraining);d.avatarBounds||=(d.bluePayment||d.fieldLayout||d.ticketGroups&&d.app!=='支付宝'&&d.app!=='微信')?null:findBillAvatar(d,im);
+     splitTransferHeading(d);d.avatarBounds||=(d.bluePayment||d.fieldLayout||d.ticketGroups&&d.app!=='支付宝'&&d.app!=='微信')?null:findBillAvatar(d,im);
+    }finally{
+     d.importHash=hash;
+     restoreRegions(d);
     }
     await ensureTrainingFonts(d,editableFields(d));
-    restoreRegions(d);
-   }catch{d.ocrFailed=true;restoreRegions(d)}finally{
+   }catch(e){d.ocrFailed=true;window.testEditor?.('recognize '+e.message+' '+e.stack)}finally{
     d.trainingPending=trainingCampEnabled&&!d.fields.length&&!d.mainText.length;
     d.recognizing=false;queueRecent(d);
     if(docs.includes(d)){if(doc()===d&&page==='editor'){key=d.fields[0]?.key||(d.status?'statusClock':'amount');render();if(!trainingCampEnabled&&!d.fields.length&&!d.status)msg('未识别出清晰字段，可在属性中复核或框选')}else renderList()}

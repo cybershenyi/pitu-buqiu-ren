@@ -1,7 +1,7 @@
 {
   "MTNewDigitalDisplayMedium": {"names": ["MTNewDigitalDisplay-Medium", "MT New Digital Display Medium"]},
-  "aliBill": {"names": ["AlipayNumber", "AlibabaSans102 V2 Num_Alipay Md"]},
-  "aliCredit": {"names": ["AlipayNumber-Regular"]},
+  "aliBill": {"names": ["AlibabaSans102 V2 Num_Alipay Md"], "exactFile": true},
+  "aliCredit": {"names": ["AlipayNumber-Regular"], "exactFile": true},
   "barcodeMenlo": {"names": ["Menlo-Regular", "Menlo"], "weight": "400"},
   "barlowSCRegular": {"names": ["BarlowSemiCondensed-Regular", "Barlow Semi Condensed Regular"]},
   "binanceNovaMedium": {"names": ["BinanceNova-Medium", "Binance Nova Medium"]},
@@ -68,7 +68,7 @@
   "sfMedium": {"names": ["SFProText-Medium", "SF Pro Text Medium"]},
   "sfRounded700": {"names": ["SFProRounded-Bold", "SF Pro Rounded Bold"], "weight": "700"},
   "sfSemi": {"names": ["SFProText-Semibold", "SF Pro Text Semibold"]},
-  "sfText": {"names": ["SFProText-Regular", "SF Pro Text Regular"]},
+  "sfText": {"names": ["SF Pro Text Regular", "SFProText-Regular"], "preferredFile": "SF-Pro-Text-Regular.otf", "exactFile": true},
   "sfTextBold": {"names": ["SFProText-Bold", "SF Pro Text Bold"]},
   "taxInter": {"names": ["Inter-Regular", "Inter Regular"], "weight": "500"},
   "taxRoboto": {"names": ["Roboto-Regular", "Roboto Regular"], "weight": "400"},

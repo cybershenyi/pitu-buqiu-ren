@@ -48,15 +48,16 @@ function avatarDimensions(b){return {w:b.w??b.size,h:b.h??b.size}}
 function avatarHit(d){
  if(d.chatAvatars?.length)return chatAvatarMarkup(d);
  const b=d.avatarBounds;if(!b)return '';
- const {w,h}=avatarDimensions(b);
+ const {w,h}=avatarDimensions(b),label=b.product?'替换宝贝主图':'替换头像';
  const style='left:'+pct(b.x,d.w)+';top:'+pct(b.y,d.h)+';width:'+pct(w,d.w)+';height:'+pct(h,d.h)+
   (b.radius==null?'':';border-radius:'+b.radius*zoom+'px');
  const preview=d.avatarTile?'<canvas class="avatarPreview" aria-hidden="true" width="'+w+'" height="'+h+'" style="'+style+'"></canvas>':'';
- return preview+'<button type="button" class="avatarHit" aria-label="替换头像" title="点击替换头像" style="'+style+'"><span>更换</span></button>';
+ return preview+'<button type="button" class="avatarHit" aria-label="'+label+'" title="'+label+'" style="'+style+'"><span>更换</span></button>';
 }
 function avatarPanel(d){
  if(d.chatAvatars?.length)return chatAvatarPanel(d);
- return block('头像','<div class="avatarActions"><button class="border" id="avatarChoose">'+(d.avatarBounds?'替换头像':'框选圆形头像')+'</button>'+(d.avatarBounds?'<button class="textbtn" id="avatarMark">重新框选</button>':'')+(d.avatarTile?'<button class="border" id="avatarCrop">裁切头像</button><button class="textbtn" id="avatarReset">还原头像</button>':'')+'</div>');
+ const kind=d.avatarBounds?.product?'宝贝主图':'头像';
+ return block(kind,'<div class="avatarActions"><button class="border" id="avatarChoose">'+(d.avatarBounds?'替换'+kind:'框选圆形头像')+'</button>'+(d.avatarBounds?'<button class="textbtn" id="avatarMark">重新框选</button>':'')+(d.avatarTile?'<button class="border" id="avatarCrop">裁切'+kind+'</button><button class="textbtn" id="avatarReset">还原'+kind+'</button>':'')+'</div>');
 }
 function storeAvatar(d,bounds,tile,crop=null){
  queueRecent(d);const h=history(d);
@@ -113,7 +114,8 @@ function avatarRaster(b,crop,previewWidth){
 function showAvatarCrop(d,batch){
  const saved=batch?.saved||d.avatarCrop;if(!saved)return;
  const crop={...saved},bounds=batch?.bounds||d.avatarBounds;
- modal('裁切头像','<div class="cropStage"><canvas id="cropCircle" width="512" height="512" tabindex="0" aria-label="头像裁切区域，可拖动或使用方向键微调"></canvas></div><p class="hint">拖动图片调整位置，方向键可微调。</p>'+label('缩放','<div class="slideline"><input id="cropScale" type="range" min="1" max="6" step=".01" value="'+crop.zoom+'"><output id="cropPercent"></output></div>')+'<div class="dialogfoot"><button class="textbtn" id="cropCenter">复位</button><button class="border" id="cropCancel">取消裁切</button><button class="primary" id="cropApply">完成裁切</button></div>');
+ const kind=bounds.product?'宝贝主图':'头像';
+ modal('裁切'+kind,'<div class="cropStage"><canvas id="cropCircle" width="512" height="512" tabindex="0" aria-label="头像裁切区域，可拖动或使用方向键微调"></canvas></div><p class="hint">拖动图片调整位置，方向键可微调。</p>'+label('缩放','<div class="slideline"><input id="cropScale" type="range" min="1" max="6" step=".01" value="'+crop.zoom+'"><output id="cropPercent"></output></div>')+'<div class="dialogfoot"><button class="textbtn" id="cropCenter">复位</button><button class="border" id="cropCancel">取消裁切</button><button class="primary" id="cropApply">完成裁切</button></div>');
  const c=$('#cropCircle'),t=c.getContext('2d'),slider=$('#cropScale'),{w,h}=avatarDimensions(bounds);
  c.height=Math.round(c.width*h/w);
  if(bounds.radius!=null)c.style.borderRadius='0';

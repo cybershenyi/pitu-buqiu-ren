@@ -6,6 +6,16 @@ from hashlib import sha256
 root=Path(__file__).resolve().parent
 here=root.parent/'desktop2'
 out=Path(sys.argv[1]);out.mkdir(parents=True,exist_ok=True)
+fixture=root/'public-sample'
+examples=[('masked-order.png','masked-order.json','遮罩字符练习.png'),
+          ('currency.png','currency.json','人民币符号练习.png'),
+          ('synthetic.png','profile.json','合成训练示例.png')]
+profiles={}
+startup=[]
+for filename,profile_name,display_name in examples:
+    data=(fixture/filename).read_bytes()
+    profiles[sha256(data).hexdigest()]=json.loads((fixture/profile_name).read_text(encoding='utf8'))
+    startup.append({'name':display_name,'src':'data:image/png;base64,'+base64.b64encode(data).decode()})
 def read(f):return (root/f).read_text(encoding='utf8')
 def js(names):return '\n'.join(read(name+'.js') for name in names.split())
 version=json.loads((here/'tauri.conf.json').read_text())['version']
@@ -15,7 +25,7 @@ controls=js('controls field-tools time-tools color-sample date-overlay compare-v
 controls+='\nconst trainingSamples={},chatTrainingSamples={};\n'
 controls+=js('training-camp psd-font-training bill-ocr wechat-chat redraw-motion avatar status-clock linked-orders payee ui-oppo ticket ai-provider ai-image crop-edit export19 projects proof-watermark ui-locale font-pack')
 s=s.replace('/*ENGINE*/',js('engine')).replace('/*CONTROLS*/',controls)
-s=s.replace('STARTUP_TRANSFER_RECORD','{}').replace('STARTUP_TRAINING_DATA','[]')
+s=s.replace('STARTUP_TRANSFER_RECORD','{}').replace('STARTUP_TRAINING_DATA','(window.__PITU_QA__?[]:'+json.dumps(startup,ensure_ascii=False)+')')
 s=s.replace('STARTUP_CALL_DATA','').replace('STARTUP_TRANSFER_DATA','')
 s=s.replace('/*PSD_LIBRARY*/',read('vendor/ag-psd-34.2.3.js').replace('</script','<\\/script'))
 s=s.replace('EXPORT_COMPLETE_WAV','data:audio/wav;base64,'+base64.b64encode((root/'export-complete.wav').read_bytes()).decode())
@@ -26,26 +36,19 @@ def change(before,after):
  global s
  assert s.count(before)==1,before[:64]
  s=s.replace(before,after)
+change('const displayFaces=[', """faces.push({id:'xianyuBeta',family:'XIANYU beta',style:'Regular',file:'XIANYUbeta-Regular.otf',app:'闲鱼'});
+faces.push({id:'MTNewDigitalDisplayMedium',family:'MT New Digital Display',style:'Medium',file:'MTNewDigitalDisplay-Medium.otf',app:'美团'});
+const displayFaces=[""")
 change('<aside id="assets">','<aside id="assets"><div class="assetScroll">')
 change('</button></aside>\n<section id="center">','</button></div><div id="deviceDock"></div></aside>\n<section id="center">')
 change('<div class="fieldlist"><details open id="recommendedGroup"><summary>推荐编辑字段</summary><div id="fields"></div></details><details id="otherGroup"><summary>其他可编辑字段</summary><div id="otherFields"></div></details></div>', '')
 change('<meta charset="utf-8">','<meta charset="utf-8"><script>'+(here/'editor/bridge.js').read_text(encoding='utf8')+'</script>')
 change('</body>','<style>'+(here/'editor/details.css').read_text(encoding='utf8')+'</style><script>'+(here/'editor/details.js').read_text(encoding='utf8')+'</script><script>'+(here/'editor/mcp.js').read_text(encoding='utf8')+'</script><script>'+(here/'editor/mcp-test.js').read_text(encoding='utf8')+'</script><script>'+(here/'editor/qa.js').read_text(encoding='utf8')+'</script></body>')
 change("if(!await restoreExitWorkspace())","if(window.pituMcp?.trainingOnly)return;\n  if(window.__PITU_QA__||!await restoreExitWorkspace())")
-change("card.draggable=true;","card.draggable=!!window.desktopFiles?.dragQuickExport;")
-change('d.mime=await sourceMime(file);let match;',"""d.mime=await sourceMime(file);let match;
-    if(file.size<=33554432)try{d.lookup=await desktopFiles.inspect(await file.arrayBuffer());d.importHash=d.lookup.hash}catch(e){testEditor('inspect '+e.message)}
-""")
-change("if(crypto.subtle){const hash=await crypto.subtle.digest('SHA-256',await file.arrayBuffer());const hex=Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join('');d.importHash=hex;", """if(d.importHash||crypto.subtle){const hex=d.importHash||Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer())),x=>x.toString(16).padStart(2,'0')).join('');d.importHash=hex;""")
-change('if(await applyTraining(d)){restoreRegions(d);return}',"""if(await applyTraining(d)){d.usedProfile=true;restoreRegions(d);return}""")
-change("}catch{d.ocrFailed=true;restoreRegions(d)}","}catch(e){testEditor('recognize '+e.message+' '+e.stack);d.ocrFailed=true;restoreRegions(d)}")
 change("$('#docname').textContent=doc().name;","""$('#docname').textContent=doc().name;
  const hit=doc().lookup;
- const label=doc().usedProfile?'训练库已命中':({review:'相似样本 · 待核对',ambiguous:'多个候选',unknown:'通用识别',exact:'已匹配'})[hit?.status];
+ const label=doc().recognitionMode==='ocr'?(doc().restoredAnnotations?'通用识别 · 已恢复标注':'通用识别'):doc().usedProfile?'练习图标注':({review:'相似样本 · 待核对',ambiguous:'多个候选',unknown:'通用识别',exact:'已匹配'})[hit?.status];
  if(label){$('#docname').textContent+=' · '+label;$('#docname').title=label+(hit?.profile?' · '+hit.profile.app+' / '+hit.profile.system:'')+(hit?' · '+hit.ms.toFixed(1)+' ms':'')}""")
 (out/'editor.html').write_text(local_only(s),encoding='utf8')
-fixture=root/'public-sample'
-profile=json.loads((fixture/'profile.json').read_text(encoding='utf8'))
-digest=sha256((fixture/'synthetic.png').read_bytes()).hexdigest()
-(out/'training.json').write_text(json.dumps(dict(format='glyphdesk-training-v1',profiles={digest:profile})),encoding='utf8')
+(out/'training.json').write_text(json.dumps(dict(format='glyphdesk-training-v1',profiles=profiles),ensure_ascii=False),encoding='utf8')
 (out/'ag-psd-LICENSE.txt').write_text(read('vendor/ag-psd-LICENSE.txt'),encoding='utf8')

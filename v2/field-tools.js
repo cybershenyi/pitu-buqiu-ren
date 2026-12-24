@@ -72,6 +72,7 @@ function decorateInputs(){
  const eye=$('#eye');
  if(eye){const on=eyeOpen&&(mode==='align'||followingDateRow(doc(),key));eye.setAttribute('aria-pressed',on);eye.title=on?'隐藏叠印':'显示叠印';eye.setAttribute('aria-label',eye.title)}
  for(const input of all('#original,#val,#inlineValue,.monthin input,.clockInputs input')){
+  if(input instanceof HTMLTextAreaElement)continue;
   if(!fieldInputsBound.has(input)){
    fieldInputsBound.add(input);
    if(f.key==='amount'&&!input.readOnly){const owner=doc();

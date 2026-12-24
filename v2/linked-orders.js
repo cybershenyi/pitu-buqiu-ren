@@ -1,11 +1,80 @@
 const orderKeys=['order','merchantOrder'];
-const linkedKeys=['year','md','time',...orderKeys];
+const fullPaymentKey='receiptPaymentDateTime';
+const linkedKeys=['year','md','time',fullPaymentKey,...orderKeys];
+function fullPaymentParts(value){
+ return /^(\d{4})([-–—])(\d{2})([-–—])(\d{2})(\s+)((?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d)$/.exec(value||'');
+}
+const paymentEditorParts=[
+ ['年','Year',4],['月','Month',2],['日','Day',2],
+ ['时','Hour',2],['分','Minute',2],['秒','Second',2],
+];
+function hasPaymentEditor(f){return (f.key===fullPaymentKey||f.stableNumericRow)&&Boolean(fullPaymentParts(f.original))}
+function paymentEditorValues(value){
+ const m=fullPaymentParts(value);
+ return m?[m[1],m[3],m[5],...m[7].split(':')]:null;
+}
+function paymentEditor(f,scope){
+ const values=paymentEditorValues(f.value)||paymentEditorValues(f.original);
+ const group=(start,label)=>'<div class="paymentParts" role="group" aria-label="'+label+'">'+
+  paymentEditorParts.slice(start,start+3).map(([unit,name,limit],i)=>{
+   const id=scope+'Payment'+name;
+   return '<label for="'+id+'">'+unit+'<input id="'+id+'" data-payment-part="'+(start+i)+'" inputmode="numeric" maxlength="'+limit+'" value="'+esc(values[start+i])+'"></label>';
+  }).join('')+'</div>';
+ return '<div class="paymentEditor" data-payment-editor="'+scope+'">'+group(0,'支付日期')+group(3,'支付时分秒')+'</div>';
+}
+function syncPaymentEdit(f,skip=''){
+ const values=paymentEditorValues(f.value)||paymentEditorValues(f.original);
+ for(const editor of all('[data-payment-editor]')){
+  if(editor.dataset.paymentEditor===skip)continue;
+  for(const input of editor.querySelectorAll('[data-payment-part]')){
+   input.value=values[Number(input.dataset.paymentPart)];
+   input.removeAttribute('aria-invalid');
+  }
+ }
+}
+function bindPaymentEditor(root,f){
+ const editor=root.querySelector('[data-payment-editor]');
+ const inputs=[...editor.querySelectorAll('[data-payment-part]')];
+ const scope=editor.dataset.paymentEditor;
+ const source=fullPaymentParts(f.original);
+ const apply=(pad,input)=>{
+  const values=inputs.map((control,i)=>pad&&i>0&&control.value?control.value.padStart(2,'0'):control.value);
+  const [year,month,day,hour,minute,second]=values;
+  const full=year+source[2]+month+source[4]+day+source[6]+hour+':'+minute+':'+second;
+  if(!isValid({...f,value:full})){
+   if(input&&input.value.length===input.maxLength)input.setAttribute('aria-invalid','true');
+   return;
+  }
+  for(const el of inputs)el.removeAttribute('aria-invalid');
+  if(full!==f.value)setValue(full,scope);
+  if(pad)syncPaymentEdit(f);
+ };
+ for(const input of inputs){
+  input.onfocus=()=>input.select();
+  input.oninput=e=>{
+   if(e.isComposing)return;
+   input.value=input.value.normalize('NFKC').replace(/\D/g,'').slice(0,input.maxLength);
+   input.removeAttribute('aria-invalid');
+   apply(false,input);
+  };
+  input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)apply(true,input)};
+ }
+ const finish=()=>{apply(true);syncPaymentEdit(f)};
+ editor.onfocusout=e=>{if(!editor.contains(e.relatedTarget))finish()};
+ return finish;
+}
 function validDay(s){
  if(!/^\d{8}$/.test(s))return false;
  const y=+s.slice(0,4),m=+s.slice(4,6),d=+s.slice(6);
  return y>=1000&&m>=1&&m<=12&&d>=1&&d<=new Date(y,m,0).getDate();
 }
 function paymentDigits(d,prop){
+ const full=findField(d,fullPaymentKey);
+ if(full){
+  const parts=fullPaymentParts(full[prop]);
+  const date=parts?parts[1]+parts[3]+parts[5]:'';
+  return {date:validDay(date)?date:'',clock:parts?parts[7].replaceAll(':',''):''};
+ }
  const y=findField(d,'year')?.[prop],md=findField(d,'md')?.[prop].match(/^(\d{1,2})(?:月|-)(\d{1,2})日?$/);
  const date=md?y+md[1].padStart(2,'0')+md[2].padStart(2,'0'):'';
  const time=findField(d,'time')?.[prop]||'';
@@ -28,15 +97,22 @@ function syncLinkedOrders(d,source,previous){
  const orders=d.fields.filter(f=>orderKeys.includes(f.key));
  if(orderKeys.includes(source.key)){
   const p=orderPattern(d,source),at=locateOrder(d,source,p,previous.date);
-  if(at<0||!isValid(source))return;
+  if(at<0||!isValid(source,d))return;
   const encoded=source.value.slice(at,at+p.len),day=encoded.slice(0,8),clock=encoded.slice(8);
   if(!validDay(day)||p.len===14&&!/^(?:[01]\d|2[0-3])[0-5]\d[0-5]\d$/.test(clock))return;
-  if(day!==previous.date){
+  const full=findField(d,fullPaymentKey);
+  if(full){
+   const parts=fullPaymentParts(full.value);
+   if(!parts)return;
+   if(day!==previous.date||clock&&clock!==previous.clock){
+    full.value=day.slice(0,4)+parts[2]+day.slice(4,6)+parts[4]+day.slice(6)+parts[6]+(clock?clock.match(/../g).join(':'):parts[7]);
+   }
+  }else if(day!==previous.date){
    findField(d,'year').value=day.slice(0,4);
    const md=findField(d,'md'),m=day.slice(4,6),dd=day.slice(6),wx=d.app==='微信';
    md.value=md.original.includes('月')?(wx&&!paddedMonth(d)?+m:m)+'月'+(wx&&!usesPaddedDay(d)?+dd:dd)+'日':m+'-'+dd;
   }
-  if(clock&&clock!==previous.clock)findField(d,'time').value=clock.match(/../g).join(':');
+  if(!full&&clock&&clock!==previous.clock)findField(d,'time').value=clock.match(/../g).join(':');
  }
  const current=paymentDigits(d,'value');
  for(const f of orders){
@@ -82,7 +158,14 @@ function bindCoverage(d){
  };
  for(const btn of details.querySelectorAll('[data-edit]'))btn.onclick=()=>{
   key=btn.dataset.edit;mode='edit';d.coverageOpen=true;const scroll=$('#inspector').scrollTop;
-  render();const read=$('.coverageValue[data-read="'+key+'"]'),f=fld(),input=document.createElement('input');
+  render();const read=$('.coverageValue[data-read="'+key+'"]'),f=fld();
+  if(hasPaymentEditor(f)||f.paragraphText){
+   const input=$(f.paragraphText?'#val':'#sidePaymentYear');
+   input.scrollIntoView({block:'nearest'});
+   input.focus({preventScroll:true});reveal();
+   return;
+  }
+  const input=document.createElement('input');
   input.id='rowValue';input.value=f.value;input.setAttribute('aria-label','编辑'+fieldLabel(key));input.style.fontFamily=fontFamily(f);input.style.fontWeight=fontWeight(f.font);read.replaceChildren(input);
   const finish=()=>{if(!input.isConnected)return;finishAmount(d,f);finishBillDate(d,f);read.textContent=f.value;refreshCoverage()};
   input.oninput=()=>{if(f.key==='md')f.dateTyped=true;setValue(input.value)};

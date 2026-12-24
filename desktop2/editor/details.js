@@ -43,8 +43,11 @@
    ['当前训练库',lib.name],['合并后配置数',Object.keys(lib.profiles).length],
    ['内置相似匹配索引',info.refs+' 张'],
    ['图片',d?.name||'请选择图片'],
-   ['匹配结果',d?.usedProfile?'已应用训练配置':labels[hit?.status]||'无本次识别记录']
+   ['识别方式',d?.recognitionMode==='ocr'?'通用识别':d?.usedProfile?'已应用训练配置':labels[hit?.status]||'无本次识别记录']
   ];
+  const pending=fields.filter(f=>f.needsReview).length;
+  if(pending)items.push(['待复核',pending+' 项，可以直接编辑']);
+  if(d?.restoredAnnotations)items.push(['已恢复本机标注',d.restoredAnnotations+' 项']);
   if(d?.missingFonts?.length)items.push(['缺少本机字体',missingFontNames(d.missingFonts).join('、')+'。请自行下载并安装后重新打开应用。']);
   if(hit)items.push(['Rust 查询',hit.ms.toFixed(1)+' ms']);
   if(d)items.push(['页面',[d.app,d.system,d.device].filter(Boolean).join(' · ')],['可编辑字段',fields.length]);
@@ -57,6 +60,6 @@
   }).join('');
   modal('识别详情','<section class="matchDetails"><dl>'+rows+'</dl>'+
     (fonts?'<h3>字段指定的字体</h3><ul>'+fonts+'</ul>':'')+
-    '<p>相似匹配只提示候选。导入新训练库后，请重新打开图片。</p></section>',button);
+    '<p>新导入的图片使用通用识别。对同一张原图保存过的本机手工标注会一并恢复。</p></section>',button);
  };
 })();

@@ -166,19 +166,20 @@ function showQuickExportCard(blob, saved, info) {
  removeQuickExportCard?.();
  const card=document.createElement('div');card.setAttribute('role','group');
  card.className='quickExportCard quickExportSingle';
- card.innerHTML='<div class="quickExportSurface"><img draggable="false" alt=""><span></span></div><div class="quickExportSide"><div class="quickExportActions"><button type="button" class="quickClose" aria-label="关闭预览卡片">×</button><button type="button">查看预览</button><button type="button">进入文件夹</button></div><dl class="quickExportFacts"></dl></div>';
+ card.innerHTML='<button type="button" class="quickExportSurface" aria-label="放大预览" title="单击放大预览，按住拖出图片"><img draggable="false" alt=""><span aria-hidden="true"></span></button><div class="quickExportSide"><div class="quickExportActions"><button type="button" class="quickClose" aria-label="关闭预览卡片">×</button><button type="button">查看预览</button><button type="button">进入文件夹</button></div><dl class="quickExportFacts"></dl></div>';
  const image=card.querySelector('img'), filename=card.querySelector('span');
- const [close,preview,folder]=card.querySelectorAll('button');
+ const surface=card.querySelector('.quickExportSurface');
+ const [close,preview,folder]=card.querySelectorAll('.quickExportActions button');
  const url=URL.createObjectURL(blob);
  filename.textContent=filename.title=saved.name;
  image.src=url;
- card.draggable=true;
+ surface.draggable=!!window.desktopFiles?.dragQuickExport;
  card.setAttribute('aria-label',saved.name);
  card.querySelector('.quickExportFacts').replaceChildren(...[['JPEG 品质',info.quality==null?'PNG 无损':info.quality+'%'],['元数据',info.meta?'已写入':'未写入'],['色域','sRGB']].map(([term,value])=>{
   const row=document.createElement('div'),dt=document.createElement('dt'),dd=document.createElement('dd');
   dt.textContent=term;dd.textContent=value;row.append(dt,dd);return row;
  }));
- let expiry,dragIcon,stopMotion,dragging=false,dialogOpen=false;
+ let expiry,dragIcon,stopMotion,dragging=false,dragStarted=false,dialogOpen=false;
  close.onclick=dissolve;
  card.style.visibility='hidden';
  image.onload=()=>{
@@ -209,14 +210,20 @@ function showQuickExportCard(blob, saved, info) {
  card.onpointerenter=card.onfocusin=keep;
  card.onpointerleave=schedule;
  card.onfocusout=()=>queueMicrotask(schedule);
- window.desktopFiles?.bindExportDrag?.(card,[saved.id],()=>{keep();dragging=true},()=>{dragging=false;schedule()});
- card.ondragstart=e=>{
+ function startDrag(){keep();dragStarted=dragging=true}
+ function endDrag(){dragging=false;schedule()}
+ surface.onmousedown=e=>{if(e.button===0&&!dragging)dragStarted=false};
+ window.desktopFiles?.bindExportDrag?.(surface,[saved.id],startDrag,endDrag);
+ surface.ondragstart=e=>{
   e.preventDefault();
-  if(e.target.closest('button'))return;
-  keep();dragging=true;
-  window.desktopFiles.dragQuickExport(saved.id,dragIcon).catch(e=>msg(e.message)).finally(()=>{dragging=false;schedule()});
+  if(dragging)return;
+  startDrag();
+  window.desktopFiles.dragQuickExport(saved.id,dragIcon).catch(e=>msg(e.message)).finally(endDrag);
  };
- preview.onclick=()=>{
+ surface.onclick=e=>{if(!dragStarted||e.detail===0)openPreview(surface)};
+ preview.onclick=()=>openPreview(preview);
+ function openPreview(trigger){
+  if(dialogOpen||dragging)return;
   const dialog=document.createElement('dialog');
   dialog.className='quickExportLarge';
   dialog.innerHTML='<header><strong></strong><button type="button" aria-label="关闭">×</button></header><div class="quickExportScroll"><img alt=""></div><footer><button type="button">−</button><output></output><button type="button">+</button><button type="button">适合窗口</button><button type="button" data-open-folder>进入文件夹</button><button type="button" data-copy-image>复制图片</button><span role="status"></span></footer>';
@@ -290,10 +297,10 @@ function showQuickExportCard(blob, saved, info) {
   const resumeExpiry=()=>{dialogOpen=false;schedule()};
   dialogOpen=true;
   dialog.onclose=()=>{fitObserver.disconnect();URL.revokeObjectURL(full);dialog.remove();resumeExpiry()};
-  large.onload=fitImage;document.body.append(dialog);dialog.showModal();enableAiDrag(dialog,dialogAnchor(preview));fitObserver.observe(view);large.src=full;
+  large.onload=fitImage;document.body.append(dialog);dialog.showModal();enableAiDrag(dialog,dialogAnchor(trigger));fitObserver.observe(view);large.src=full;
  };
  folder.onclick=()=>window.desktopFiles.revealQuickExport(saved.id).catch(e=>msg(e.message));
- image.oncontextmenu=async e=>{
+ surface.oncontextmenu=async e=>{
   e.preventDefault();e.stopPropagation();
   try{await desktopFiles.copyExportImage(await blob.arrayBuffer());msg('图片已复制')}catch(err){msg('复制图片失败：'+err.message)}
  };

@@ -195,7 +195,9 @@ fn main() {
             #[cfg(target_os="macos")]
             mcp::mcp_client,
             project_read,
-            system_fonts::system_fonts
+            system_fonts::system_fonts,
+            #[cfg(target_os="macos")]
+            system_fonts::system_font_bytes
         ]);
     builder
  .setup(move |app|{

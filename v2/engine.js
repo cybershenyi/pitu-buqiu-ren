@@ -4,11 +4,16 @@ const inkCache=new Map(), loadedImages=new Map();
 function makeCanvas(w,h){const c=document.createElement('canvas');c.width=Math.max(1,Math.ceil(w));c.height=Math.max(1,Math.ceil(h));return c}
 function fontWeight(id){return faces.find(face=>face.id===id)?.weight||400}
 function canvasFont(id){return fontWeight(id)+' 100px '+fontFamily({font:id})}
-function fontFamily(f){if(f.font==='sfRounded700')return 'sfRounded700,ui-rounded,system-ui,sans-serif';if(/^sfRounded[0-9]+$/.test(f.font))return 'ui-rounded,system-ui,sans-serif';if(isOppoFace(f.font))return 'glyphOppo,pf,sans-serif';return f.font==='system'?'"PingFang SC",sans-serif':f.font+({sfSemi:',pfSemi,localPfSemi',pfMedium:',localPfMedium',pfSemi:',localPfSemi'}[f.font]||'')+',pf,"PingFang SC",sans-serif'}
+function fontFamily(f,declared=false){
+ const stack=declaredFontFamily(f);
+ if(!declared&&typeof localMissingFaces!=='undefined'&&localMissingFaces.has(stack.split(',')[0]))return 'system-ui,sans-serif';
+ return stack;
+}
+function declaredFontFamily(f){if(f.font==='sfRounded700')return 'sfRounded700,ui-rounded,system-ui,sans-serif';if(/^sfRounded[0-9]+$/.test(f.font))return 'ui-rounded,system-ui,sans-serif';if(isOppoFace(f.font))return 'glyphOppo,pf,sans-serif';return f.font==='system'?'"PingFang SC",sans-serif':f.font+({sfSemi:',pfSemi,localPfSemi',pfMedium:',localPfMedium',pfSemi:',localPfSemi'}[f.font]||'')+',pf,"PingFang SC",sans-serif'}
 const metricStore=new Map();
 function missingFontNames(ids){
  return [...new Set((ids||[]).map(id=>{
-  const primary=fontFamily({font:id}).split(',')[0];
+  const primary=fontFamily({font:id},true).split(',')[0];
   const names=typeof localProductFontNames==='undefined'?null:localProductFontNames[primary]?.names;
   const face=faces.find(face=>face.id===id);
   return names?.at(-1)||[face?.family,face?.style].filter(Boolean).join(' ')||id;
@@ -21,6 +26,11 @@ async function ensureTrainingFonts(d,fields){
  await Promise.all([...ids].map(async id=>{
   if(id==='system'||/^sfRounded(500|600|650)$/.test(id))return;
   try{
+   if(typeof resolveLocalRenderFont==='function'){
+    const samples=fields.filter(f=>[f.font,f.refFont,f.latinFont,...(Array.isArray(f.charFonts)?f.charFonts:[])].includes(id)).map(f=>fieldFontSample(f,f.original||f.value)||'0123456789').join('');
+    if(await resolveLocalRenderFont(id,samples||'0123456789')==='fallback')failed.push(id);
+    return;
+   }
    const loaded=await document.fonts.load(canvasFont(id),'0123456789:');
    const primary=fontFamily({font:id}).split(',')[0];
    if(!loaded.some(face=>face.family.replace(/['"]/g,'')===primary))failed.push(id);
@@ -44,7 +54,7 @@ function prepare(f,d){const tune=f.key==='amount'?weights[d.hash]||{}:{};const f
  const sample=sampledGray(f.color,d,f);
  return {...f,...clockSource({...f,font},d),value:f.original,font,refFont:font,px:em,basePx:em,dx:0,dy:0,edge:tune.edge??f.edge??0,baseEdge:tune.edge??f.edge??0,edgeX:tune.ox??f.edgeX??0,edgeY:tune.oy??f.edgeY??0,refColor:sample.hex,color:sample.hex,sampleNote:sample.note,tracking:f.baseTracking??0,aa:"smooth"};
 }
-function changed(f){return !!f.charFonts||f.textAlign?.startsWith('justify-')||f.value!==f.original||f.px!==f.basePx||f.font!==f.refFont||f.dx!==0||f.dy!==0||f.color!==f.refColor||f.edge!==f.baseEdge||f.tracking!==(f.baseTracking??0)||f.aa!=='smooth'||Boolean(f.clock&&f.centeredColon!==f.clock.centered)}
+function changed(f){return !!f.charFonts||f.textAlign?.startsWith('justify-')||f.value!==f.original||f.px!==f.basePx||f.font!==f.refFont||f.dx!==0||f.dy!==0||f.color!==f.refColor||f.edge!==f.baseEdge||f.tracking!==(f.baseTracking??0)||f.aa!=='smooth'||Boolean(f.clock&&f.centeredColon!==f.clock.centered||f.stableNumericRow&&f.centeredColon)}
 // Preserve the original whole-run shaping at zero tracking. For spaced runs,
  // measure prefix advances so the positions retain the font's pair kerning.
 // Only the unedited comparison layer has a one-to-one mapping to source ink.
@@ -251,9 +261,17 @@ function raster(f,p,val,color,dateFit=null,phaseX=0,phaseY=0){
  const trainedStarts=f.font===f.refFont&&p.s===f.original&&f.trainedGlyphStarts&&
   val===p.s?f.trainedGlyphStarts:null;
  const centers=f.comparisonCenters;
- const run=centers&&val!==p.s?editedRun(f.font,p.s,val,centers,sx,m.asc):centers?{width:p.w,items:Array.from(val).filter(ch=>ch.trim()).map((text,i)=>{
+ const stable=f.preserveGlyphSlots&&centers;
+ const originalChars=stable?Array.from(p.s).filter(ch=>ch.trim()):null;
+ const run=centers&&!stable&&val!==p.s?editedRun(f.font,p.s,val,centers,sx,m.asc):centers?{width:p.w,items:Array.from(val).filter(ch=>ch.trim()).map((text,i)=>{
   const mid=glyphMidpoint(f.font,text,sx);
-  return {text,x:centers[i][0]/sx-mid.x,y:centers[i][1]/sy-mid.y};
+  const original=originalChars?.[i]||text;
+  const originalMid=original===text?mid:glyphMidpoint(f.font,original,sx);
+  const x=centers[i][0]/sx-mid.x;
+  const y=centers[i][1]/sy-originalMid.y;
+  if(!stable||original===text)return {text,x,y};
+  const metrics=measure(f.font,text);
+  return {text,x:Math.max(metrics.left,Math.min(x,p.w/sx-metrics.w+metrics.left)),y};
  })}:trackedRun(f.designTracking?{...f,tracking:f.tracking+f.designTracking*f.px/f.designPx}:f,val,sx,m,alignClockColon,trainedStarts),w=Math.max(.1,run.width),h=centers?Math.max(p.h,m.h*sy):Math.max(.1,m.h*sy);
  let colonBaseline=m.asc;
  if(alignClockColon){
@@ -262,29 +280,47 @@ function raster(f,p,val,color,dateFit=null,phaseX=0,phaseY=0){
   colonBaseline=m.asc-digits.asc+digits.h*align+colon.asc-colon.h*align;
  }
  const trainedTops=trainedStarts&&f.trainedGlyphTops;
+ const rowBaseline=f.stableNumericRow?ref.asc:m.asc;
  const baseline=(item,index)=>{
+  if(f.stableNumericRow&&f.centeredColon&&item.text===':'){
+   const digit=measure(f.font,'0');
+   return (item.y??rowBaseline)-digit.asc+digit.h/2-glyphMidpoint(f.font,':',sx).y;
+  }
   if(item.y!=null)return item.y;
   if(alignClockColon&&item.text===':')return colonBaseline;
   const y=trainedTops?.[index];
   if(y!=null)return y*ratio/sy+measure(f.font,item.text).asc;
-  return item.text===':'?colonBaseline:m.asc;
+  return alignClockColon&&item.text===':'?colonBaseline:rowBaseline;
  };
- const id=[centers?.join(','),f.font,p.s,val,p.w,p.h,f.px,f.basePx,f.refFont,f.edge,f.tracking,f.aa,color,sx,sy,phaseX,phaseY,Boolean(dateFit),alignClockColon?f.centeredColon:'font',trainedStarts?.join(','),trainedTops?.join(',')].join('|');
+ const id=[f.sourceGlyphs&&sourceGlyphIds.get(f.sourceGlyphs),centers?.join(','),f.font,p.s,val,p.w,p.h,f.px,f.basePx,f.refFont,f.edge,f.tracking,f.aa,color,sx,sy,phaseX,phaseY,Boolean(dateFit),rowBaseline,f.preserveGlyphSlots,f.stableNumericRow&&f.centeredColon,alignClockColon?f.centeredColon:'font',trainedStarts?.join(','),trainedTops?.join(',')].join('|');
  let c=inkCache.get(id);
  if(!c){
   const pad=3,cw=Math.ceil(w)+pad*2,ch=Math.ceil(h)+pad*2,s=Math.max(1,Math.floor(Math.min(4,8192/cw,4096/ch)));
   const hi=makeCanvas(cw*s,ch*s),t=hi.getContext('2d');
   t.scale(s,s);t.translate(pad+phaseX,pad+phaseY);t.scale(sx,sy);t.font=canvasFont(f.font);
   t.fillStyle=color;
-  run.items.forEach((item,index)=>t.fillText(item.text,item.x,baseline(item,index)));
+  const sourceGlyph=(item,index)=>{
+   const sample=f.sourceGlyphs?.[index];
+   return sample?.digit===item.text&&!(f.centeredColon&&item.text===':')?sample:null;
+  };
+  run.items.forEach((item,index)=>{if(!sourceGlyph(item,index))t.fillText(item.text,item.x,baseline(item,index))});
   if(f.edge){
    t.lineJoin='round';t.lineWidth=Math.abs(f.edge)*2/Math.max(.01,(sx+sy)/2);
    t.strokeStyle=color;if(f.edge<0)t.globalCompositeOperation='destination-out';
-   run.items.forEach((item,index)=>t.strokeText(item.text,item.x,baseline(item,index)));
+   run.items.forEach((item,index)=>{if(!sourceGlyph(item,index))t.strokeText(item.text,item.x,baseline(item,index))});
   }
   c=makeCanvas(cw,ch);const ctx=c.getContext('2d');
   if(f.aa==='smooth')smoothGlyph(hi,ctx,cw,ch,s,color);
   else{ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.drawImage(hi,0,0,cw,ch);applyEdgeProfile(ctx,cw,ch,f.aa)}
+  if(f.sourceGlyphs){
+   const mask=makeCanvas(cw,ch),mctx=mask.getContext('2d');
+   run.items.forEach((item,index)=>{
+    const sample=sourceGlyph(item,index);
+    if(sample)mctx.drawImage(sample.c,pad+sample.x+phaseX,pad+phaseY);
+   });
+   mctx.globalCompositeOperation='source-in';mctx.fillStyle=color;mctx.fillRect(0,0,cw,ch);
+   ctx.drawImage(mask,0,0);
+  }
   inkCache.set(id,c);if(inkCache.size>100)inkCache.delete(inkCache.keys().next().value);
  }
  return {c,w,h};
@@ -348,6 +384,16 @@ function sourceDigits(im,run){
   return {digit:run.original[i],x:left,inkLeft:x,inkRight:end,w,c,top,bottom};
  }):null;
  cache.set(id,samples);return samples;
+}
+const sourceGlyphIds=new WeakMap();
+let sourceGlyphSequence=0;
+function stableSourceGlyphs(im,p,f){
+ const original=p.s.replace(/\s/g,'');
+ if(!hasPaymentEditor(f)&&!(f.stableNumericRow&&f.key==='order'&&/^\d+$/.test(original)))return null;
+ if(f.aa!=='smooth'||f.edge!==f.baseEdge)return null;
+ const samples=sourceDigits(im,{...p,original,bg:f.bg,refColor:f.refColor});
+ if(samples&&!sourceGlyphIds.has(samples))sourceGlyphIds.set(samples,++sourceGlyphSequence);
+ return samples;
 }
 function sampledDigitRun(im,d,p,f,value){
  if(!im||f.addedText||f.font!==f.refFont||f.charFonts?.some(Boolean)||f.edge!==f.baseEdge||
@@ -469,9 +515,9 @@ function redrawNumericLine(im,p,f,value){
  return {c,w,h,sampled};
 }
 const titleMasks=new WeakMap();
-function trainedTitleRaster(im,f,text){
+function trainedTitleRaster(im,f,text,maskKey=f){
  if(!f.sampledTitle||!im||text!==f.original||f.font!==f.refFont||f.charFonts?.some(Boolean)||f.tracking||f.edge||f.aa!=='smooth'||f.textAlign?.startsWith('justify-'))return null;
- let mask=titleMasks.get(f);
+ let mask=titleMasks.get(maskKey);
  if(!mask){
   mask=makeCanvas(f.w,f.h);const t=mask.getContext('2d');t.drawImage(im,-f.x,-f.y);
   const data=t.getImageData(0,0,f.w,f.h);
@@ -480,7 +526,7 @@ function trainedTitleRaster(im,f,text){
   const channel=[0,1,2].sort((a,b)=>Math.abs(fg[b]-bg[b])-Math.abs(fg[a]-bg[a]))[0];
   if(fg[channel]===bg[channel])return null;
   for(let i=0;i<data.data.length;i+=4)data.data[i+3]=255*(data.data[i+channel]-bg[channel])/(fg[channel]-bg[channel]);
-  t.putImageData(data,0,0);titleMasks.set(f,mask);
+  t.putImageData(data,0,0);titleMasks.set(maskKey,mask);
  }
  const ratio=f.px/f.basePx,w=f.w*ratio,h=f.h*ratio,c=makeCanvas(w+6,h+6),t=c.getContext('2d');
  t.drawImage(mask,3,3,w,h);t.globalCompositeOperation='source-in';t.fillStyle=f.color;t.fillRect(0,0,c.width,c.height);
@@ -501,6 +547,73 @@ function renderedInk(f,ch){
  if(ocrGlyphs.size>=96)ocrGlyphs.delete(ocrGlyphs.keys().next().value);
  ocrGlyphs.set(key,g);return g;
 }
+function paragraphValue(f,value=f.value){
+ return value===f.original?f.wrappedRows.map(row=>row.original).join('\n'):value;
+}
+function paragraphLines(f,value){
+ if(value===f.original)return f.wrappedRows.map(row=>row.original);
+ if(f.paragraphText.keepSourceLines||f.wrappedRows.some(row=>/[*＊]{2,}/.test(row.original))){
+  const lines=value.split(/\r?\n/);
+  return lines.length===f.wrappedRows.length?lines:f.wrappedRows.map(row=>row.original);
+ }
+ const width=f.paragraphText.width;
+ const count=f.wrappedRows.length;
+ metricCtx.font=canvasFont(f.font);
+ const fits=text=>metricCtx.measureText(text).width*f.px/100+Math.max(0,Array.from(text).length-1)*f.tracking<=width;
+ const lines=[];
+ for(const paragraph of value.split(/\r?\n/)){
+  let line='';
+  for(const ch of Array.from(paragraph)){
+   if(line&&!fits(line+ch)){lines.push(line);line=''}
+   line+=ch;
+  }
+  lines.push(line);
+ }
+ if(lines.length>count){
+  const last=Array.from(lines[count-1]);
+  while(last.length&&!fits(last.join('')+'…'))last.pop();
+  lines[count-1]=last.join('')+'…';
+ }
+ return lines.slice(0,count);
+}
+// Reflow visible text around glyphs sampled at native resolution from this image.
+function sourceSymbolRaster(im,p,f,value,groups,pattern,restyle){
+ const before=p.s.split(pattern),after=value.split(pattern);
+ if(before.length!==after.length||before.length!==groups.length+1)return null;
+ const {runs,alpha}=symbolInk(im,{...p,bg:f.bg,refColor:f.refColor});
+ const segments=[],copies=[];
+ let start=0,delta=0;
+ for(const [index,group] of [...groups,{x:p.w}].entries()){
+  const span=runs.filter(r=>r.x>=start&&r.right<=group.x);
+  const from=before[index].trim(),to=after[index].trim();
+  const x=span[0]?.x??start,y=span.length?Math.min(...span.map(r=>r.y)):0;
+  if(from!==to||restyle){
+   const w=span.length?span.at(-1).right-x:0;
+   const box={s:from||to,w:Math.max(1,w),h:p.h};
+   const drawn=to?raster({...f,textAlign:'left',charFonts:null,dashRuns:null,phoneRuns:null},box,to,f.color):null;
+   if(drawn)segments.push({canvas:drawn.c,x:Math.round(x+delta),y});
+   // Calibrate the new advance against the same face's advance for the old text.
+   const width=(text,font,px,tracking)=>text?measure(font,text).w*px/100+Math.max(0,text.length-1)*tracking:0;
+   delta+=Math.round(width(to,f.font,f.px,f.tracking)-width(from,f.refFont,f.basePx,f.baseTracking??0));
+  }else if(span.length){
+   copies.push({x,dx:Math.round(x+delta),y:0,w:span.at(-1).right-x,h:p.h});
+  }
+  if(index<groups.length){
+   copies.push({x:group.x,dx:Math.round(group.x+delta),y:0,w:group.right-group.x,h:p.h});
+   start=group.right;
+  }
+ }
+ const w=Math.max(1,p.w+delta,...copies.map(c=>c.dx+c.w));
+ const c=makeCanvas(w+6,p.h+6),ctx=c.getContext('2d');
+ for(const segment of segments)ctx.drawImage(segment.canvas,segment.x,segment.y);
+ for(const copy of copies){
+  const mask=makeCanvas(copy.w,copy.h),t=mask.getContext('2d'),pixels=t.createImageData(copy.w,copy.h);
+  for(let y=0;y<copy.h;y++)for(let x=0;x<copy.w;x++)pixels.data[(y*copy.w+x)*4+3]=255*alpha(copy.x+x,y);
+  t.putImageData(pixels,0,0);t.globalCompositeOperation='source-in';t.fillStyle=f.color;t.fillRect(0,0,copy.w,copy.h);
+  ctx.drawImage(mask,copy.dx+3,copy.y+3);
+ }
+ return {c,w,h:p.h,sourceCopies:copies};
+}
 function scene(d,alignmentKey=null,overlayColor='#e0474d',now=Date.now()){const parts=[],byKey={},im=loadedImages.get(d.src);
  const dateFit=dateDigitFit(d);
  const tokens=dateTokens(d);const grouped=new Set(tokens.map(t=>t.k));let shift=0;
@@ -514,6 +627,25 @@ function scene(d,alignmentKey=null,overlayColor='#e0474d',now=Date.now()){const 
   const keepEditedValue=f.paymentDateOffset!=null||/^(?:year|md|time|chatMessageTime|callLog(?:Date|Time)\d*|receiptPaymentDate|receiptPaymentTime|(?:sent|received)(?:Year|Month|Day))$/.test(f.key);
   // 叠印态下未改文案时仍用原图字样做原值叠合；一旦输入了新文案，就以新文案叠印，方便对照微调字距。
   const renderValue=al&&!keepEditedValue&&value===p.s?p.s:value;
+  const masks=im&&d.system==='iOS'&&!locked&&!f.addedText?p.s.match(/[*＊]{2,}/g):null;
+  const symbolBox=im&&{...p,bg:f.bg,refColor:f.refColor};
+  const currency=im&&!locked&&!f.addedText&&/^¥[\d,.]+$/.test(p.s)&&yenInk(im,symbolBox);
+  if(masks||currency||p.sourceMaskUnverified){
+   const keep=masks?.map(g=>g.length).join();
+   const editedMasks=renderValue.match(/[*＊]{2,}/g)?.map(g=>g.length).join();
+   const groups=masks?maskInk(im,symbolBox,masks.map(g=>g.length)):currency?[currency]:[];
+   const restyle=f.font!==f.refFont||f.px!==f.basePx||f.tracking!==(f.baseTracking??0)||f.color!==f.refColor||f.edge!==f.baseEdge||f.aa!=='smooth';
+   const g=!p.sourceMaskUnverified&&groups.length&&(renderValue!==p.s||restyle||f.dx||f.dy)&&
+    (masks?keep===editedMasks:/^¥[\d,.]+$/.test(renderValue))
+     ?sourceSymbolRaster(im,p,f,renderValue,groups,masks?/[*＊]{2,}/:/^¥/,restyle):null;
+   const anchor=textAnchor(d,f),width=g?.w??p.w;
+   const x=Math.round(p.x+(g?f.dx+offset:0)+(p.w-width)*(anchor==='right'?1:anchor==='center'?.5:0));
+   const target={x,y:Math.round(p.y+(g?f.dy:0)),w:width,h:p.h};
+   parts.push({key:f.key,src:p,target,dirty:Boolean(g&&!al),reuse:!g,locked:!g,g,im,bg:f.bg,
+    phaseX:0,phaseY:0,align:al&&g?tint(g,overlayColor):null});
+   (byKey[f.key]||=[]).push(target);
+   return width-p.w;
+  }
   const redrawUnit=locked&&d.redrawAll&&/^[年月日]$/.test(p.s);
   if(redrawUnit){locked=false;const unitFont=harmonyPage(d)||androidBrand(d)?f.font:'pf';f={...f,font:unitFont,refFont:unitFont}}
   const isDateDigit=!redrawUnit&&!locked&&Boolean(dateFit)&&(p.k==='year'||p.k==='md');
@@ -541,9 +673,22 @@ function scene(d,alignmentKey=null,overlayColor='#e0474d',now=Date.now()){const 
   const editing=!locked&&!wantsCutout&&!f.addedText&&f.sourceSpacing&&p.s===f.original&&renderValue!==p.s&&
    /^[A-Za-z0-9]{3,128}$/.test(p.s)&&/^[A-Za-z0-9]{1,128}$/.test(renderValue)&&
    f.font===f.refFont&&f.px===f.basePx&&f.tracking===(f.baseTracking??0)&&!f.charFonts&&!f.textAlign?.startsWith('justify-');
-  const centers=compare||editing?comparisonCenters(im,p,f):null;
-  if(centers){x=p.x+offset+f.dx;y=p.y+f.dy;phaseX=phaseY=0}
-  const g=locked?null:(!wantsCutout?raster({...f,comparisonCenters:centers,dashRuns:null,phoneRuns:null},p,renderValue,f.color,isDateDigit?dateFit:null,phaseX,phaseY):(f.parentField&&trainedTitleRaster(im,f,renderValue))||copy||(punctuation&&im&&!(f.clock&&f.centeredColon!==f.clock.centered)&&samplePunctuation(im,p,f))||(useRowFont&&redrawNumericLine(im,p,f,renderValue))||
+  // Keep the source glyph slots on compatible single-row edits. Inference
+  // can fail for touching glyphs or radicals, so retain normal shaping there.
+  const fixedSlots=(al||useRowFont||f.stableNumericRow)&&!locked&&!wantsCutout&&!f.addedText&&!f.clock&&
+   !f.chatBubble&&!f.wrappedRows&&!f.receiptRow&&!isDateDigit&&p.s===f.original&&
+   f.font===f.refFont&&f.px===f.basePx&&f.tracking===(f.baseTracking??0)&&!f.charFonts&&!f.textAlign?.startsWith('justify-')&&
+   Array.from(renderValue,ch=>ch.trim()?'x':' ').join('')===Array.from(p.s,ch=>ch.trim()?'x':' ').join('');
+  const sourceSlots=fixedSlots?comparisonCenters(im,p,f):null;
+  const sourceGlyphs=sourceSlots?stableSourceGlyphs(im,p,f):null;
+  const centers=sourceSlots||(!f.stableNumericRow&&(compare||editing)?comparisonCenters(im,p,f):null);
+  if(centers){
+   x=p.x+offset+f.dx;y=p.y+f.dy;
+   phaseX=sourceSlots&&f.aa!=='none'?x-Math.round(x):0;
+   phaseY=sourceSlots&&f.aa!=='none'?y-Math.round(y):0;
+  }
+  const paragraphInk=p.paragraphRow&&p.s===renderValue?trainedTitleRaster(im,{...f,...p,original:p.s,sampledTitle:true},renderValue,p.paragraphRow):null;
+  const g=locked?null:paragraphInk||(!wantsCutout?raster({...f,sourceGlyphs,comparisonCenters:centers,preserveGlyphSlots:!!sourceSlots,dashRuns:null,phoneRuns:null},p,renderValue,f.color,isDateDigit?dateFit:null,phaseX,phaseY):(f.parentField&&trainedTitleRaster(im,f,renderValue))||copy||(punctuation&&im&&!(f.clock&&f.centeredColon!==f.clock.centered)&&samplePunctuation(im,p,f))||(useRowFont&&redrawNumericLine(im,p,f,renderValue))||
    (!useRowFont&&trainedTitleRaster(im,f,renderValue))||
    (!useRowFont&&!f.charFonts?.some(Boolean)&&f.clock&&!(f.key==='statusClock'&&d.system==='iOS'&&f.centeredColon===f.clock.centered)&&p.s===f.original?wholeClock(f,renderValue):null)||
    (!useRowFont&&!f.charFonts?.some(Boolean)&&!f.textAlign?.startsWith('justify-')&&descriptionRaster(d,f,renderValue))||
@@ -551,7 +696,7 @@ function scene(d,alignmentKey=null,overlayColor='#e0474d',now=Date.now()){const 
   if(g){const anchor=textAnchor(d,f);x+=(p.w-g.w)*(anchor==='right'?1:anchor==='center'?.5:0)}
   const forceRedraw=!locked&&(f.redrawLine||f.charFonts?.some(Boolean)||f.textAlign?.startsWith('justify-')||f.addedText||isDateDigit||(d.redrawAll&&f.key!=='statusClock')||(f.key==='time'&&f.value!==f.original));
   const moving=Math.abs(x-p.x)>.01||Math.abs(y-p.y)>.01;
-  const style=f.font!==f.refFont||f.px!==f.basePx||f.edge!==f.baseEdge||f.color!==f.refColor||f.tracking!==(f.baseTracking??0)||f.aa!=='smooth'||Boolean(!locked&&f.clock&&(p.s===':'||p.s===f.original)&&(f.value!==f.original||f.centeredColon!==f.clock.centered)), dirty=forceRedraw||(!locked&&(renderValue!==p.s||style||f.dx||f.dy))||Math.abs(offset)>.01||(locked&&moving);
+  const style=Boolean(f.stableNumericRow&&f.centeredColon)||f.font!==f.refFont||f.px!==f.basePx||f.edge!==f.baseEdge||f.color!==f.refColor||f.tracking!==(f.baseTracking??0)||f.aa!=='smooth'||Boolean(!locked&&f.clock&&(p.s===':'||p.s===f.original)&&(f.value!==f.original||f.centeredColon!==f.clock.centered)), dirty=forceRedraw||(!locked&&(renderValue!==p.s||style||f.dx||f.dy))||Math.abs(offset)>.01||(locked&&moving);
   const target={x:!locked&&f.aa==='none'?Math.round(x):x,y:!locked&&f.aa==='none'?Math.round(y):y,w:g?.w??p.w,h:g?.h??p.h};
   const reuse=locked||(!forceRedraw&&!style&&renderValue===p.s);
   if(g&&!wantsCutout){
@@ -585,6 +730,11 @@ function scene(d,alignmentKey=null,overlayColor='#e0474d',now=Date.now()){const 
   }
   if(f.chatBubble){layoutChatMessage(f,im,alignmentKey,overlayColor,parts,byKey);continue}
   if(f.wrappedRows){
+   if(f.paragraphText){
+    const lines=paragraphLines(f,f.value);
+    for(const [i,row] of f.wrappedRows.entries())item({...f,...row,sourceMaskUnverified:row.sourceMaskUnverified,s:row.original,paragraphRow:row},f,lines[i]||'',0);
+    continue;
+   }
    const redrawTogether=f.renderMethod!=='cutout'&&f.value!==f.original;
    const style=redrawTogether?{...f,redrawLine:true}:f;
    let offset=0;
@@ -705,7 +855,10 @@ function paintScene(ctx,layout,opacity=0,showAlignment=false){clearSceneInk(ctx,
  for(const p of layout.parts){if(p.dirty&&!p.src.addedText){if(p.src.vectorDivider){
    const r=p.target;ctx.save();ctx.strokeStyle=p.src.color;ctx.lineWidth=r.w;ctx.lineCap='round';
    ctx.beginPath();ctx.moveTo(r.x+r.w/2,r.y+r.w/2);ctx.lineTo(r.x+r.w/2,r.y+r.h-r.w/2);ctx.stroke();ctx.restore();
-  }else if(p.reuse&&p.im)sourcePatch(ctx,p.im,p.src,p.target);else if(p.g)ctx.drawImage(p.g.c,p.target.x-p.phaseX-3,p.target.y-p.phaseY-3)}}
+  }else if(p.reuse&&p.im)sourcePatch(ctx,p.im,p.src,p.target);else if(p.g){
+   ctx.drawImage(p.g.c,p.target.x-p.phaseX-3,p.target.y-p.phaseY-3);
+   for(const r of p.g.sourceCopies||[])ctx.drawImage(p.im,p.src.x+r.x,p.src.y+r.y,r.w,r.h,p.target.x+r.dx,p.target.y+r.y,r.w,r.h);
+  }}}
  for(const p of layout.parts){if(!p.locked||p.dirty||!p.im)continue;
   const r=p.src;if(layout.parts.some(q=>q.dirty&&q.src.x-2<r.x+r.w&&q.src.x+q.src.w+2>r.x&&q.src.y-2<r.y+r.h&&q.src.y+q.src.h+2>r.y))ctx.drawImage(p.im,r.x,r.y,r.w,r.h,r.x,r.y,r.w,r.h);
  }

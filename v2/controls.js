@@ -115,7 +115,7 @@ function bindHoverFonts(select,field,rangeInput,commit){
   trigger.setAttribute('aria-activedescendant',row.id);syncNative();
   const id=row.dataset.font,request=++revision;
   if(id==='pickLocal'){reset();return}
-  try{if(row.localFont)await registerLocalFont(row.localFont);else await document.fonts.load(canvasFont(id))}catch{return}
+  try{if(row.localFont)await registerLocalFont(row.localFont);else await loadFieldFont(id,field)}catch{return}
   if(request!==revision||!list.matches(':popover-open')||fld()!==field||!trigger.isConnected)return;
   fontHover={field,trigger,style:fontSelectionStyle(field,id,start,end)};paint();
  }
@@ -217,7 +217,7 @@ function bindHoverFonts(select,field,rangeInput,commit){
   const row=e.target.closest('[data-font]');if(!row)return;
   const id=row.dataset.font;reset();list.hidePopover();trigger.focus();
   if(id==='pickLocal'){pickLocalFont(field,font=>commit(font,start,end));return}
-  try{if(row.localFont)await registerLocalFont(row.localFont);else await document.fonts.load(canvasFont(id))}catch{msg('无法加载所选字体');return}
+  try{if(row.localFont)await registerLocalFont(row.localFont);else await loadFieldFont(id,field)}catch{msg('无法加载所选字体');return}
   if(fld()!==field||!trigger.isConnected)return;
   if(row.localFont&&![...select.options].some(o=>o.value===id))select.add(new Option(row.getAttribute('aria-label'),id));
   select.value=id;trigger.value=row.getAttribute('aria-label');rows.forEach(r=>r.setAttribute('aria-selected',String(r===row)));commit(id,start,end);
@@ -269,7 +269,10 @@ function bindMonth(f,scope){
   input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)finishBillDate(owner,f)};
  }
 }
-function isValid(f,d=doc()){const s=f.value;if(f.walletBalance)return /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(s);if(f.walletYield)return /^\d+(?:\.\d+)?$/.test(s);if(f.chatAmount)return /^\d+(?:\.\d{1,2})?$/.test(s);if(f.clock&&(!f.statusMode||f.statusMode==='custom'))return /^(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(s)&&s.split(':').length===f.original.split(':').length;if(d.ticketGroups&&ticketValidation[f.key])return ticketValidation[f.key](s);switch(f.key){case 'statusClock':return f.statusMode&&f.statusMode!=='custom'||/^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(s);case 'amount':return (d.app==='支付宝'||d.layout==='企业电子回单')?/^[+−－-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(s):/^[+−－-]?\d+(?:[.,]\d{1,2})?$/.test(s);case 'year':return /^\d{4}$/.test(s);case 'md':{const m=/^(\d{1,2})(?:-|月)(\d{1,2})日?$/.exec(s);if(!m)return false;const year=Number(d.fields.find(f=>f.key==='year')?.value||2000);return +m[1]>=1&&+m[1]<=12&&+m[2]>=1&&+m[2]<=new Date(year,+m[1],0).getDate()}case 'time':return /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(s);case 'merchantOrder':return /^[A-Za-z0-9_-]{1,128}$/.test(s);case 'order':return /^\d{1,64}$/.test(s);default:return Boolean(s)}}
+function isValid(f,d=doc()){const s=f.value;if(/^¥[\d,.]+$/.test(f.original))return /^¥(?:\d+|\d{1,3}(?:,\d{3})+)\.\d{2}$/.test(s);const masks=value=>value.match(/[*＊]{2,}/g)?.map(g=>g.length).join();if(d.system==='iOS'&&masks(f.original)){
+ if(masks(s)!==masks(f.original))return false;
+ if(s!==f.original&&f.paragraphText){const lines=s.split(/\r?\n/);if(lines.length!==f.wrappedRows.length||f.wrappedRows.some((row,i)=>masks(lines[i])!==masks(row.original)||row.sourceMaskUnverified&&lines[i]!==row.original))return false}
+ }if(f.walletBalance)return /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(s);if(f.walletYield)return /^\d+(?:\.\d+)?$/.test(s);if(f.chatAmount)return /^\d+(?:\.\d{1,2})?$/.test(s);if(f.clock&&(!f.statusMode||f.statusMode==='custom'))return /^(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(s)&&s.split(':').length===f.original.split(':').length;if(d.ticketGroups&&ticketValidation[f.key])return ticketValidation[f.key](s);switch(f.key){case 'statusClock':return f.statusMode&&f.statusMode!=='custom'||/^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(s);case 'amount':return (d.app==='支付宝'||d.layout==='企业电子回单')?/^[+−－-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(s):/^[+−－-]?\d+(?:[.,]\d{1,2})?$/.test(s);case 'year':return /^\d{4}$/.test(s);case 'md':{const m=/^(\d{1,2})(?:-|月)(\d{1,2})日?$/.exec(s);if(!m)return false;const year=Number(d.fields.find(f=>f.key==='year')?.value||2000);return +m[1]>=1&&+m[1]<=12&&+m[2]>=1&&+m[2]<=new Date(year,+m[1],0).getDate()}case 'receiptPaymentDateTime':{const p=fullPaymentParts(s);return !!p&&validDay(p[1]+p[3]+p[5])}case 'time':return /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(s);case 'merchantOrder':return /^[A-Za-z0-9_-]{1,128}$/.test(s);case 'order':return /^\d{1,64}$/.test(s);default:return Boolean(s)}}
 function setValue(v,where='',action='text',f=fld()){
  const previous=paymentDigits(doc(),'value');if(f.value!==v){remember(f,action,action==='text');if(f.charFonts){const old=f.value;let a=0,b=0;while(a<old.length&&a<v.length&&old[a]===v[a])a++;while(b<old.length-a&&b<v.length-a&&old[old.length-1-b]===v[v.length-1-b])b++;f.charFonts=[...f.charFonts.slice(0,a),...Array(v.length-a-b).fill(f.charFonts[a]||f.charFonts[a-1]),...Array.from({length:b},(_,i)=>f.charFonts[old.length-b+i])]}}f.value=v;syncLinkedOrders(doc(),f,previous);syncPayee(doc(),f);syncReceiptDates(doc(),f);
  if(f!==fld()){refreshCoverage();renderList();paint();return}
@@ -279,9 +282,10 @@ function setValue(v,where='',action='text',f=fld()){
  if(f.amountPair)syncPairEditors(f);
  if(hasAmountParts(f))syncAmountParts(v);
  if(f.key==='md')syncMonthFields(f,where);
+ if(hasPaymentEditor(f))syncPaymentEdit(f,where);
  if(f.clock){const chunks=v.split(':');for(const el of all('[data-clock-scope]'))if(el.value!==(chunks[+el.dataset.slot]||''))el.value=chunks[+el.dataset.slot]||''}
- if(f.key!=='md')for(const s of ['#val','#inlineValue'])if($(s)&&$(s).value!==v)$(s).value=v;
- $('#alignMode')?.classList.toggle('on',mode==='align');$('#editMode')?.classList.toggle('on',mode==='edit');updateValidity();if(f.key==='order')updateTailControls(f);refreshCoverage();renderList();paint()
+ if(f.key!=='md')for(const s of ['#val','#inlineValue'])if($(s)){const text=f.paragraphText?paragraphValue(f,v):v;if($(s).value!==text)$(s).value=text}
+ $('#alignMode')?.classList.toggle('on',mode==='align');$('#editMode')?.classList.toggle('on',mode==='edit');updateValidity();refreshFontRenderHint(f);if(f.key==='order')updateTailControls(f);refreshCoverage();renderList();paint()
 }
 function tailControls(f){
  const length=Math.max(1,f.value.length),n=Math.min(f.tailCount??4,length);
@@ -298,6 +302,37 @@ function updateValidity(){const f=fld();if(!f)return;const node=$('#validNote');
   node.textContent=!valid?'请检查'+esc(fieldLabel(key))+'的格式或取值':warn?'微信普通账单的单数月、日通常不加前导 0，已保留你的输入。':'';
   node.classList.toggle('dateAdvice',valid&&warn);node.hidden=!node.textContent;
  }}
+function fontRenderMessage(f){
+ if(f.sourceMaskUnverified)return '待核对的遮罩行保留原图。';
+ const source=doc()?.system==='iOS'&&/[*＊]{2,}/.test(f.original)?'遮罩星号取自原图，请保留原有星号数量。':
+  /^¥[\d,.]+$/.test(f.original)?'人民币符号取自原图。':'';
+ return [fontFaceRenderMessage(f),source].filter(Boolean).join(' ');
+}
+function fontFaceRenderMessage(f){
+ if(typeof localFontRenderState!=='function')return '';
+ const state=localFontRenderState(f.font,fieldFontSample(f));
+ const face=faces.find(a=>a.id===f.font);
+ const actual=face?[face.family,face.style].filter(Boolean).join(' · '):f.font;
+ const dateUnits=f.key==='md'||f.key==='year'?'。年、月、日沿用原图':'';
+ if(state==='verified'||state==='system')return '画布字体 · '+actual+dateUnits+'。';
+ if(state==='partial')return '画布字体 · '+actual+'。部分字符由系统字体补齐。';
+ if(state==='fallback')return '画布字体 · 系统默认。未加载 '+missingFontNames([f.font])[0]+dateUnits+'。';
+ return '';
+}
+function fontRenderHint(f){
+ const message=fontRenderMessage(f);
+ return '<p id="fontRenderHint" class="hint" role="status" '+(message?'':'hidden')+'>'+esc(message)+'</p>';
+}
+function refreshFontRenderHint(f){
+ const hint=$('#fontRenderHint');if(!hint)return;
+ const message=fontRenderMessage(f);
+ if(hint.textContent!==message)hint.textContent=message;
+ hint.hidden=!message;
+}
+async function loadFieldFont(id,field){
+ if(typeof resolveLocalRenderFont==='function')await resolveLocalRenderFont(id,fieldFontSample(field));
+ else await document.fonts.load(canvasFont(id));
+}
 function showInspector(){
  const d=doc(),f=fld(),m=candidates(d),align=mode==='align',det=d.known?(d.evidence||'样图预设 · 状态栏'):(d.ocrRead?'本机文字识别 · ':'')+(d.evidence||'待复核');
  const meta='<dl class="specs"><dt>分辨率</dt><dd>'+d.w+' × '+d.h+' px · '+sourceFormat(d)+'</dd><dt>推测机型</dt><dd>'+esc(d.model||matchesText(m))+'</dd></dl><button class="modelLink" id="matches">'+esc(m.label)+' · 查看设备规格</button>';
@@ -309,9 +344,9 @@ function showInspector(){
  if(f){
  const md=f.key==='md',isRow=['year','md','time'].includes(key)&&!!d.dateParts;
  body+=block(esc(fieldLabel(key)),(isRow?'<div class="rowtabs">'+['year','md','time'].filter(k=>d.fields.some(f=>f.key===k)).map(k=>'<button data-sub="'+k+'" class="'+(key===k?'on':'')+'">'+({year:'年份',md:'月与日',time:'时分秒'}[k])+'</button>').join('')+'</div>':'')+
- '<label class="control"><span>原图文案 · 只读</span><div class="copyline"><input id="original" readonly value="'+esc(f.original)+'"><button id="copy" type="button">复制</button></div></label>'+
+ '<label class="control"><span>原图文案 · 只读</span><div class="copyline">'+(f.paragraphText?paragraphEditor(f,'original',true):'<input id="original" readonly value="'+esc(f.original)+'">')+'<button id="copy" type="button">复制</button></div></label>'+
  '<div class="modebar"><button id="alignMode" class="'+(align?'on':'')+'">原值叠合</button><button id="editMode" class="'+(!align?'on':'')+'">实时编辑</button></div>'+
- (f.key==='statusClock'?statusControls(f):'')+replacementControl(f)+fullClockControl(f)+descriptionControls(f)+(d.ticketGroups&&['idFirst','idLast'].includes(f.key)?'<p class="hint">星号取自原图，前后可见号码可分别编辑。</p>':'')+(f.clock?colonControl(f):'')+(linkedKeys.includes(key)&&d.fields.some(o=>orderKeys.includes(o.key)&&orderPattern(d,o))?'<label class="colonControl"><input type="checkbox" id="linkOrders" '+(d.linkOrders!==false?'checked':'')+'> 支付时间与单号联动</label>':'')+(f.key==='order'?tailControls(f):'')+(f.key==='merchantOrder'?'<p class="hint" id="orderDate"></p>':'')+'<p class="err" id="validNote" aria-live="polite" hidden></p>'+
+ (f.key==='statusClock'?statusControls(f):'')+replacementControl(f)+fullClockControl(f)+descriptionControls(f)+(d.ticketGroups&&['idFirst','idLast'].includes(f.key)?'<p class="hint">星号取自原图，前后可见号码可分别编辑。</p>':'')+(f.clock||f.stableNumericRow&&f.original.includes(':')?colonControl(f):'')+(linkedKeys.includes(key)&&d.fields.some(o=>orderKeys.includes(o.key)&&orderPattern(d,o))?'<label class="colonControl"><input type="checkbox" id="linkOrders" '+(d.linkOrders!==false?'checked':'')+'> 支付时间与单号联动</label>':'')+(f.key==='order'?tailControls(f):'')+(f.key==='merchantOrder'?'<p class="hint" id="orderDate"></p>':'')+'<p class="err" id="validNote" aria-live="polite" hidden></p>'+
  (['year','md'].includes(key)?'<p class="hint">改动年、月或日，三段数字会一起重绘。开启全部重绘后，「年、月、日」也会重绘。同一行的时间和叠印随数字宽度移动。</p>':''));
  positionPanel=block('叠印与定位','<div class="swatches">'+['#e0474d','#16945a'].map((c,i)=>'<button data-col="'+c+'" aria-pressed="'+(c===overlayColor)+'" class="'+(c===overlayColor?'active':'')+'"><i style="background:'+c+'"></i>'+['红色','绿色'][i]+'</button>').join('')+'</div>'+
  '<div class="control"><span>叠印不透明度</span><div class="slideline"><input type="range" aria-label="叠印不透明度" id="alpha" min="0" max="100" value="'+Math.round(alpha*100)+'"><output id="alphaOut">'+Math.round(alpha*100)+'%</output>'+eyeButton()+'</div></div>'+
@@ -322,7 +357,7 @@ function showInspector(){
   const label=['左对齐','居中对齐','右对齐','两端对齐，末行靠左','两端对齐，末行居中','两端对齐，末行靠右'][i],start=[3,6,9][i%3];
   return '<button type="button" class="border" data-anchor="'+v+'" title="'+label+'" aria-label="'+label+'" aria-pressed="'+((anchor?.align||textAnchor(d,f))===v)+'"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 4h18 M'+(i<3?start:3)+' 9h'+(i<3?12:18)+' M3 14h18 M'+start+' 19h12"/></svg></button>'
  }).join('')+'</span>'):'';
- body+=block('字体与颜色', (f.addedText?'':label('文字生成方式','<select id="renderMethod">'+option('redraw','重绘（默认）',f.renderMethod||'redraw')+option('cutout','抠图',f.renderMethod)+'</select>')+'<p class="hint" id="methodHint"></p>')+label(key.startsWith('body')?'正文字体':'数字字体','<select id="font">'+(d.app==='电话'&&d.system==='iOS'?faces.filter(a=>a.app==='系统'||a.id===f.font):d.system==='iOS'?[...faces.filter(a=>a.id.startsWith('modPF')),...faces.filter(a=>!a.id.startsWith('modPF'))]:faces).map(a=>option(a.id,a.family+' · '+a.style,f.font)).join('')+'<option value="pickLocal">选择本地字体…</option></select>')+
+ body+=block('字体与颜色', (f.addedText?'':label('文字生成方式','<select id="renderMethod">'+option('redraw','重绘（默认）',f.renderMethod||'redraw')+option('cutout','抠图',f.renderMethod)+'</select>')+'<p class="hint" id="methodHint"></p>')+label(hasPaymentEditor(f)?'补字字体':key.startsWith('body')?'正文字体':'数字字体','<select id="font">'+(d.app==='电话'&&d.system==='iOS'?faces.filter(a=>a.app==='系统'||a.id===f.font):d.system==='iOS'?[...faces.filter(a=>a.id.startsWith('modPF')),...faces.filter(a=>!a.id.startsWith('modPF'))]:faces).map(a=>option(a.id,a.family+' · '+a.style,f.font)).join('')+'<option value="pickLocal">选择本地字体…</option></select>')+fontRenderHint(f)+
  (androidBrand(d)&&d.device!=='OPPO'&&isOppoFace(f.font)?'<p class="hint">当前使用 OPPO Sans 替代字体，字重按原图比对。</p>':'')+
  '<div class="stylepair">'+label('字号 · px',numberInput('px',f.px,4,420,.5))+label('微调粗细 · px',numberInput('edge',f.edge,-2,2,.1))+'</div>'+
  '<div class="stylepair">'+label('字间距 · px',numberInput('tracking',f.tracking,-12,24,.1))+label('抗锯齿','<select id="aa">'+[['smooth','平滑（默认）'],['strong','浑厚'],['sharp','锐利'],['none','无']].map(([v,n])=>option(v,n,f.aa)).join('')+'</select>')+'</div>'+
@@ -345,9 +380,10 @@ function showInspector(){
  $('#review').onclick=review;$('#matches').onclick=()=>deviceLibrary(true);
  if(!f){$('#bind').onclick=e=>{regionTrigger=dialogAnchor(e.currentTarget);draw=true;hand=false;board()};return}
  for(const b of all('[data-sub]'))b.onclick=()=>{key=b.dataset.sub;mode='edit';render();reveal()};
- $('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(f.original);msg('已复制原图文案')}catch{$('#original').select();if(document.execCommand('copy'))msg('已复制原图文案');else msg('已选中原文，可按 ⌘ C 复制')}};
+ $('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(f.paragraphText?paragraphValue(f,f.original):f.original);msg('已复制原图文案')}catch{$('#original').select();if(document.execCommand('copy'))msg('已复制原图文案');else msg('已选中原文，可按 ⌘ C 复制')}};
  if($('#statusMode'))bindStatusControls(f);
  if($('#linkOrders'))$('#linkOrders').onchange=e=>{d.linkOrders=e.target.checked};
+ if(f.stableNumericRow&&!f.clock&&$('#centerColon'))$('#centerColon').onchange=e=>{remember(f,'colon');f.centeredColon=e.target.checked;queueRecent(d);paint()};
  bindDescription($('#inspector'),f);bindPosition(f);decorateInputs();
  if(f.key==='order'){
   $('#tailCount').oninput=()=>{if($('#tailCount').validity.valid)f.tailCount=$('#tailCount').valueAsNumber;updateTailControls(f)};
@@ -358,7 +394,7 @@ function showInspector(){
    setValue(f.value.slice(0,offset)+next,'','tail');msg('已更换末尾 '+n+' 位');
   };updateTailControls(f);
  }
- if(f.amountPair)bindPairEditor($('#inspector'),f);else if(f.clock||f.key==='time')bindClock(f,'side');else if(f.key==='md')bindMonth(f,'side');else $('#val').oninput=e=>setValue(e.target.value);
+ if(f.amountPair)bindPairEditor($('#inspector'),f);else if(hasPaymentEditor(f))bindPaymentEditor($('#inspector'),f);else if(f.clock||f.key==='time')bindClock(f,'side');else if(f.key==='md')bindMonth(f,'side');else if(f.paragraphText)bindParagraphEditor($('#val'),f);else $('#val').oninput=e=>setValue(e.target.value);
  for(const [id,m] of [['alignMode','align'],['editMode','edit']])$('#'+id).onclick=()=>{mode=m;if(m==='align')eyeOpen=true;$('.inlineEdit')?.remove();showInspector();paint()};
  if(androidBrand(d)||(key==='amount'&&d.app==='微信')){const b=document.createElement('button');b.className='textbtn';b.textContent='按原图匹配';b.id='fitInk';$('#font').closest('.block').querySelector('.blockhead').append(b);b.onclick=async()=>{remember(f,'match');b.disabled=true;b.textContent='正在比对…';if(androidBrand(d))applyWeight(f,await matchAndroidField(d,f));else await fitWeight(d,f);if(fld()===f){mode='align';showInspector();paint();msg('已按原图重新匹配笔画')}}}
  const method=$('#renderMethod');
@@ -368,7 +404,7 @@ function showInspector(){
   remember(f,'font');Object.assign(f,fontSelectionStyle(f,id,a,b));showInspector();paint()
  }
  bindHoverFonts($('#font'),f,rangeInput,applyFont);
- $('#font').onchange=async e=>{if(e.target.value==='pickLocal'){e.target.value=f.font;pickLocalFont(f,applyFont);return}const id=e.target.value;await document.fonts.load(canvasFont(id));if(fld()!==f||$('#font').value!==id)return;applyFont(id)};
+ $('#font').onchange=async e=>{if(e.target.value==='pickLocal'){e.target.value=f.font;pickLocalFont(f,applyFont);return}const id=e.target.value;await loadFieldFont(id,f);if(fld()!==f||$('#font').value!==id)return;applyFont(id)};
  bindSizeControl(f);for(const i of ['edge','dx','dy','tracking']){
   const input=$('#'+i);
   wheelStep(input,delta=>{
@@ -554,7 +590,7 @@ async function boot(){
    const mime=src.slice(5,src.indexOf(';')),body=src.slice(comma+1);
    return new File([Uint8Array.from(atob(body),ch=>ch.charCodeAt(0))],name,{type:mime});
   });
-  await importFiles(files);if(docs.length)choose(0);
+  await importFiles(files,{restoreExampleAnnotations:true});if(docs.length)choose(0);
  }
 
 }
@@ -683,8 +719,14 @@ async function localFontCatalog(){
 function localFontId(f){return faces.find(a=>a.localIdentity===f.postscriptName)?.id||'userFace'+Array.from(f.postscriptName,ch=>ch.codePointAt(0).toString(16)).join('_')}
 async function registerLocalFont(f){
  const id=localFontId(f);if(faces.some(a=>a.id===id))return id;
- const font=new FontFace(id,'local('+JSON.stringify(f.postscriptName)+')');await font.load();
- if(!faces.some(a=>a.id===id)){document.fonts.add(font);faces.push({id,family:f.family,style:f.style,app:'本地',file:f.fullName,localIdentity:f.postscriptName})}
+ let loadedFile=false;
+ if(typeof registerInstalledFace==='function'&&window.desktopFiles?.systemFontBytes){
+  try{await registerInstalledFace(id,[...new Set([f.fullName,f.postscriptName])]);loadedFile=true}catch{}
+ }
+ if(!loadedFile){
+  const font=new FontFace(id,'local('+JSON.stringify(f.postscriptName)+')');await font.load();document.fonts.add(font);
+ }
+ if(!faces.some(a=>a.id===id)){faces.push({id,family:f.family,style:f.style,app:'本地',file:f.fullName,localIdentity:f.postscriptName})}
  return id;
 }
 async function pickLocalFont(field,commit){
@@ -696,6 +738,7 @@ async function pickLocalFont(field,commit){
    if(!entry){
     const id='userFace'+crypto.randomUUID().replaceAll('-','');
     const face=new FontFace(id,source);await face.load();document.fonts.add(face);
+    if(typeof localFaceFiles!=='undefined'){localFaceFiles.add(id);localRenderChecks.clear()}
     entry={id,family:name,style,app:'本地',file:name,localIdentity:identity};faces.push(entry);
    }
    if(!list.isConnected||!$('#dlg').open||fld()!==field)return;
@@ -703,7 +746,13 @@ async function pickLocalFont(field,commit){
   }catch{note.textContent='字体加载失败，可尝试打开 TTF 或 OTF 文件。'}
  }
  $('#fontFile').onchange=async e=>{const file=e.target.files[0];if(file)await apply(file.name,await file.arrayBuffer(),'本地文件',null)};
- use.onclick=()=>{const f=installedFontList[Number(list.value)];if(f)apply(f.family,'local('+JSON.stringify(f.postscriptName)+')',f.style,f.postscriptName)};
+ use.onclick=async()=>{
+  const f=installedFontList[Number(list.value)];if(!f)return;
+  try{
+   const id=await registerLocalFont(f);
+   if(list.isConnected&&$('#dlg').open&&fld()===field){$('#dlg').close();commit(id)}
+  }catch{note.textContent='字体加载失败，可尝试打开 TTF 或 OTF 文件。'}
+ };
  try{
   await localFontCatalog();
   function filter(){

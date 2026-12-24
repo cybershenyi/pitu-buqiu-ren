@@ -1,7 +1,7 @@
 if(window.__PITU_QA__)(async()=>{
  try{
   await workspaceBoot;
-  if(docs.length||Object.keys(trainingSamples).length!==1||$('.fieldlist'))throw Error('unexpected startup data');
+  if(docs.length||Object.keys(trainingSamples).length!==3||$('.fieldlist'))throw Error('unexpected startup data');
   testEditor('clean startup');
   const c=makeCanvas(720,960),ctx=c.getContext('2d');
   ctx.fillStyle='#fff';ctx.fillRect(0,0,720,960);ctx.fillStyle='#222';ctx.font='38px sans-serif';ctx.fillText('Sample 123',60,120);

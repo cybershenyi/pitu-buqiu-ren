@@ -1,0 +1,37 @@
+{
+  "app": "Pitu Demo",
+  "system": "iOS",
+  "device": "通用",
+  "theme": "浅色",
+  "layout": "合成训练示例",
+  "fields": [
+    {
+      "key": "buyer",
+      "role": "Masked alias",
+      "original": "DEMO***!",
+      "font": "helv",
+      "x": 47,
+      "y": 294,
+      "w": 203,
+      "h": 36,
+      "color": "#222d38",
+      "bg": "#ffffff",
+      "defaultAlign": "left"
+    },
+    {
+      "key": "shipping",
+      "role": "Masked reference",
+      "original": "TEST-******",
+      "font": "helv",
+      "x": 45,
+      "y": 450,
+      "w": 242,
+      "h": 36,
+      "color": "#222d38",
+      "bg": "#ffffff",
+      "defaultAlign": "left"
+    }
+  ],
+  "groups": [],
+  "explicitFonts": true
+}

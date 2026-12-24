@@ -83,8 +83,8 @@ function fullClockControl(f){
  return '<label class="control"><span>全文输入</span><input id="val" class="value" aria-label="完整时间" value="'+esc(f.value)+'" autocomplete="off" spellcheck="false"></label>';
 }
 function colonControl(f){
- if(!f.clock)return '';
- return '<div class="colonControl"><label><input id="centerColon" type="checkbox" role="switch" '+(f.centeredColon?'checked':'')+'> 居中冒号</label><small>'+ (f.clock.extracted?'原图取样':'字体冒号 · 取样不清晰')+'</small></div>';
+ if(!f.clock&&!f.stableNumericRow)return '';
+ return '<div class="colonControl"><label><input id="centerColon" type="checkbox" role="switch" '+(f.centeredColon?'checked':'')+'> 居中冒号</label><small>'+ (f.stableNumericRow?'整行基线':f.clock.extracted?'原图取样':'字体冒号 · 取样不清晰')+'</small></div>';
 }
 function bindClock(f,scope){
  const root=$(scope==='side'?'#inspector':'.inlineEdit');
