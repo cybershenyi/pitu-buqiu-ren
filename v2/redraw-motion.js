@@ -14,7 +14,7 @@ function playRedrawMotion(d,before,after,paper){
  const scale=Math.min(1,1600/w,2000/h),width=Math.ceil(w*scale),height=Math.ceil(h*scale);
  const im=loadedImages.get(d.src);
  function plate(layout){
-  const c=makeCanvas(width,height),t=c.getContext('2d');t.scale(width/w,height/h);t.translate(-x,-y);
+  const c=makeCanvas(width,height),t=c.getContext('2d');t.scale(scale,scale);t.translate(-x,-y);
   t.drawImage(im,0,0);
   if(layout)paintScene(t,layout);
   else for(const {src,bg,excluded} of after.parts){if(excluded)continue;t.fillStyle=bg;t.fillRect(src.x-3,src.y-3,src.w+6,src.h+6)}
@@ -23,14 +23,14 @@ function playRedrawMotion(d,before,after,paper){
  const previous=plate(before),blank=plate(null),final=plate(after);
  const bands=[];
  for(const p of after.parts.slice().sort((a,b)=>a.target.y-b.target.y)){
-  const r=p.target,top=Math.max(0,Math.floor((r.y-y-4)*height/h)),bottom=Math.min(height,Math.ceil((r.y+r.h-y+4)*height/h));
+  const r=p.target,top=Math.max(0,Math.floor((r.y-y-4)*scale)),bottom=Math.min(height,Math.ceil((r.y+r.h-y+4)*scale));
   const last=bands.at(-1);
   if(last&&top<=last.bottom)last.bottom=Math.max(last.bottom,bottom);
   else if(top<bottom)bands.push({top,bottom});
  }
  const canvas=makeCanvas(width,height),ctx=canvas.getContext('2d');
  canvas.className='redrawMotion';canvas.setAttribute('aria-hidden','true');
- Object.assign(canvas.style,{left:pct(x,d.w),top:pct(y,d.h),width:pct(w,d.w),height:pct(h,d.h)});
+ Object.assign(canvas.style,{left:pct(x,d.w),top:pct(y,d.h),width:pct(width/scale,d.w),height:pct(height/scale,d.h)});
  paper.append(canvas);paper.classList.add('sweeping');
  const motion={canvas,paper,frame:0};activeSweep=motion;
  const start=performance.now(),wipe=620,pause=110,stagger=610,arrival=360;

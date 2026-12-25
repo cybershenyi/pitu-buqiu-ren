@@ -6,13 +6,13 @@ async function openExportCrop(d,onChange){
  let r={...(d.exportCrop||full)},start;
  dlg.querySelector('[data-cancel]').onclick=()=>dlg.close();
  const source=await composedImage(d);if(!dlg.isConnected)return;
- const k=Math.min(1,900/d.w,680/d.h);canvas.width=Math.max(1,Math.round(d.w*k));canvas.height=Math.max(1,Math.round(d.h*k));
+ const k=Math.min(1,900/d.w,680/d.h);canvas.width=Math.max(1,Math.ceil(d.w*k));canvas.height=Math.max(1,Math.ceil(d.h*k));
  function paintBox(){
-  const ctx=canvas.getContext('2d'),sx=canvas.width/d.w,sy=canvas.height/d.h;
-  ctx.drawImage(source,0,0,canvas.width,canvas.height);ctx.save();ctx.scale(sx,sy);ctx.beginPath();ctx.rect(0,0,d.w,d.h);ctx.rect(r.x,r.y,r.w,r.h);ctx.fillStyle='#0008';ctx.fill('evenodd');ctx.strokeStyle='#43ba94';ctx.lineWidth=2/sx;ctx.strokeRect(r.x,r.y,r.w,r.h);ctx.restore();
+  const ctx=canvas.getContext('2d');
+  ctx.clearRect(0,0,canvas.width,canvas.height);ctx.save();ctx.scale(k,k);ctx.drawImage(source,0,0);ctx.beginPath();ctx.rect(0,0,d.w,d.h);ctx.rect(r.x,r.y,r.w,r.h);ctx.fillStyle='#0008';ctx.fill('evenodd');ctx.strokeStyle='#43ba94';ctx.lineWidth=2/k;ctx.strokeRect(r.x,r.y,r.w,r.h);ctx.restore();
   [r.x,r.y,r.w,r.h].forEach((v,i)=>values[i].value=v);
  }
- function point(e){const b=canvas.getBoundingClientRect();return {x:(e.clientX-b.left)*d.w/b.width,y:(e.clientY-b.top)*d.h/b.height}}
+ function point(e){const b=canvas.getBoundingClientRect();return {x:(e.clientX-b.left)*canvas.width/(b.width*k),y:(e.clientY-b.top)*canvas.height/(b.height*k)}}
  canvas.onpointerdown=e=>{if(e.button!==0)return;start=point(e);canvas.setPointerCapture(e.pointerId)};
  canvas.onpointermove=e=>{if(!start)return;const p=point(e);r=boundedBox(d,{x:Math.min(p.x,start.x),y:Math.min(p.y,start.y),w:Math.abs(p.x-start.x),h:Math.abs(p.y-start.y)});paintBox()};
  canvas.onpointerup=e=>{canvas.onpointermove(e);start=null};canvas.onpointercancel=()=>start=null;

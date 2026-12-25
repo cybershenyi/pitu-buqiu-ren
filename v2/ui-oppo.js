@@ -43,6 +43,106 @@ function deviceFace(d,f){
  if(f.key==='amount')return f.font&&/^(ali|wc)/.test(f.font)?f.font:d.app==='支付宝'?'aliBill':'wcMedium';
  return isOppoFace(f.font)?f.font:'oppo4';
 }
+// Two separate rising signal groups are drawn on the same baseline. An
+// iOS dual-SIM indicator uses stacked rows in one group instead.
+function dualSignalStatus(im){
+ const clock=statusGeometry(im)?.box;
+ if(!clock)return null;
+ const x=Math.round(im.width*.55),y=Math.max(0,Math.round(clock.y-clock.h*.36));
+ const w=Math.round(im.width*.41),h=Math.round(clock.h*1.74);
+ const {data,width,height}=ticketRegion(im,{x,y,w,h});
+ const histogram=new Uint32Array(256);
+ for(let i=1;i<data.length;i+=4)histogram[data[i]]++;
+ const bg=histogram.indexOf(Math.max(...histogram));
+ const image={width,height,ink:(px,py)=>Math.abs(data[(py*width+px)*4+1]-bg)>=32};
+ const runs=inkColumnBounds(image);
+ const signals=[];
+ for(let i=0;i+3<runs.length;i++){
+  const bars=runs.slice(i,i+4);
+  if(bars.some((r,j)=>r.w<clock.h*.10||r.w>clock.h*.30||
+     (j>0&&(r.x-bars[j-1].right>clock.h*.24||r.h-bars[j-1].h<clock.h*.065||
+     Math.abs(r.bottom-bars[0].bottom)>clock.h*.11))))continue;
+  if(bars[0].h<clock.h*.24||bars[3].h<clock.h*.72||bars[3].h>clock.h*1.25)continue;
+  signals.push({first:bars[0],last:bars[3],end:i+4});
+ }
+ for(const a of signals)for(const b of signals){
+  if(a.end>=b.end||b.first.x-a.last.right<clock.h*.36||b.first.x-a.last.right>clock.h*2||
+     Math.abs(a.last.bottom-b.last.bottom)>clock.h*.12)continue;
+  const battery=runs[b.end];
+  if(!battery||battery.x-b.last.right>clock.h*.60||battery.w<clock.h*1.25||battery.w>clock.h*2.6||
+     Math.abs(battery.bottom-b.last.bottom)>clock.h*.19||battery.h<clock.h*.70)continue;
+  // The network badge between the two groups has an upper text band.
+  const badge=runs.slice(a.end,b.end-4).find(r=>r.w>clock.h*.55&&r.w<clock.h*1.2&&r.h>clock.h*.45);
+  if(badge)return {network5A:networkBadge5A(image,badge,clock.h)};
+ }
+ return null;
+}
+function inkColumnBounds({width,height,ink}){
+ const runs=[];
+ for(let x=0;x<width;x++){
+  let y=height,bottom=0;
+  for(let py=0;py<height;py++)if(ink(x,py)){y=Math.min(y,py);bottom=py+1}
+  if(bottom<=y)continue;
+  const last=runs.at(-1);
+  if(last?.right===x){last.right++;last.w++;last.y=Math.min(last.y,y);last.bottom=Math.max(last.bottom,bottom);last.h=last.bottom-last.y}
+  else runs.push({x,y,w:1,h:bottom-y,right:x+1,bottom});
+ }
+ return runs;
+}
+function networkBadge5A(image,badge,clockHeight){
+ // Exclude the small traffic arrows below the network label.
+ const height=Math.round(clockHeight*.53);
+ const sourceInk=(x,y)=>image.ink(badge.x+x,badge.y+y);
+ const gap=new Set();
+ for(let x=Math.ceil(badge.w*.35);x<=badge.w*.51;x++){
+  let pixels=0;
+  for(let y=0;y<height;y++)if(sourceInk(x,y))pixels++;
+  if(pixels<=Math.max(1,Math.floor(height*.11)))gap.add(x);
+ }
+ const ink=(x,y)=>!gap.has(x)&&sourceInk(x,y);
+ const letters=inkColumnBounds({width:badge.w,height,ink});
+ if(letters.length!==2)return false;
+ const [five,a]=letters;
+ if(five.h<height*.7||a.h<height*.7||a.w<height*.44||a.w>height*1.1)return false;
+ const row=(g,y)=>Array.from({length:g.w},(_,x)=>ink(g.x+x,g.y+Math.round((g.h-1)*y)));
+ const top=row(a,.12),bottom=row(a,.94),first=bottom.indexOf(true),last=bottom.lastIndexOf(true);
+ return row(five,.09).filter(Boolean).length>=five.w*.62&&
+  top.indexOf(true)>=a.w*.24&&top.lastIndexOf(true)<a.w*.76&&
+  first>=0&&first<a.w*.28&&last>a.w*.67&&bottom.slice(first,last).filter(v=>!v).length>=a.w*.20&&
+  [.61,.67,.73,.78].some(y=>row(a,y).filter(Boolean).length>=a.w*.67);
+}
+function angledFourInAmount(im,lines){
+ return lines.some(line=>{
+  if(!/^[−–—+-]?\d[\d,]*\.\d{2}$/.test(line.text)||!line.text.includes('4')||
+     line.h<im.width*.033||line.y<im.height*.08||line.y>im.height*.60||
+     Math.abs(line.x+line.w/2-im.width/2)>im.width*.13)return false;
+  const box=readInkLine(im,line,line.text,'four')?.field;
+  if(!box)return false;
+  const {data,width,height}=ticketRegion(im,box);
+  const bg=parseInt(box.bg.slice(3,5),16),fg=parseInt(box.color.slice(3,5),16);
+  const ink=(x,y)=>(data[(y*width+x)*4+1]-bg)/(fg-bg)>.5;
+  const glyphs=inkColumnBounds({width,height,ink});
+  if(glyphs.length!==line.text.length)return false;
+  return glyphs.some((g,i)=>{
+   if(line.text[i]!=='4'||g.h<height*.82||g.w/g.h<.48||g.w/g.h>.92)return false;
+   const row=fraction=>Array.from({length:g.w},(_,x)=>ink(g.x+x,g.y+Math.round((g.h-1)*fraction)));
+   const middle=row(.47),stem=row(.89);
+   const first=middle.indexOf(true),last=middle.lastIndexOf(true),right=stem.indexOf(true);
+   const crossbar=[.66,.70,.74,.78].some(y=>row(y).filter(Boolean).length>=g.w*.82);
+   return crossbar&&first>=0&&middle.slice(first,last).filter(v=>!v).length>=g.w*.14&&
+    right>=g.w*.42&&right<g.w*.86&&stem.lastIndexOf(true)-right<g.w*.37;
+  });
+ });
+}
+function recognizeHarmonyScreenshot(d,im,lines){
+ const status=dualSignalStatus(im);
+ if(!status)return;
+ if(status.network5A&&angledFourInAmount(im,lines)){
+  Object.assign(d,{device:'华为',system:'HarmonyOS',evidence:'5A 双信号状态栏与数字 4 字形匹配 · 型号待复核'});
+ }else if(d.device==='苹果'&&d.evidence==='尺寸推测 · 待复核'){
+  Object.assign(d,{device:'待确认',system:'Android',evidence:'双信号状态栏 · 品牌待复核'});
+ }
+}
 const installedFamilies=new Map();
 // Narrow, centered gesture bar and Android bill title from the calibration set.
 function recognizeAndroidBill(d,im,text){
@@ -93,11 +193,41 @@ async function androidCandidates(d,f){
  const available=await installedFamilies.get(d.device);
  return available.length?available:fallback;
 }
-async function matchAndroidField(d,f){
- if(harmonyPage(d)&&f.key!=='amount'&&harmonyFace(f)===f.font&&!/^packharmony/.test(f.font))return f;
- const fonts=await androidCandidates(harmonyPage(d)?{...d,device:'华为'}:d,f),candidate={...f};
- await fitWeight(d,candidate,fonts,[0],true);
- await fitWeight(d,candidate,[candidate.font],[-.55,-.3,-.15,0,.15,.3,.55],true);
+function chineseAndroidFamilies(d){
+ if(harmonyPage(d))return /^packharmony(?:300|400|500|600|700)$/;
+ if(d.device==='vivo'||d.interfaceFont==='汉仪 vivo 定制'){
+  return d.interfaceFont==='汉仪 vivo 定制'?/^packhy(?:50400|75700)$/:/^pack(?:vivo\d{3}|hy50400|hy75700)$/;
+ }
+ return null;
+}
+async function chineseAndroidFonts(d,text,families){
+ const han=Array.from(new Set(text.match(/\p{Script=Han}/gu))).join('');
+ const ids=faces.filter(face=>families.test(face.id)).map(face=>face.id);
+ const results=await Promise.all(ids.map(async id=>{
+  const loaded=await document.fonts.load(canvasFont(id),han).catch(()=>[]);
+  if(typeof fontCoversHan==='function'){
+   await resolveLocalRenderFont(id,han);
+   return fontCoversHan(id,han)&&id;
+  }
+  return loaded.some(face=>face.family===id)&&id;
+ }));
+ return results.filter(Boolean);
+}
+async function matchAndroidField(d,f,inheritedFont){
+ const families=chineseAndroidFamilies(d);
+ const han=families&&/\p{Script=Han}/u.test(f.original);
+ if(!han&&!inheritedFont&&harmonyPage(d)&&f.key!=='amount'&&harmonyFace(f)===f.font&&!/^packharmony/.test(f.font))return f;
+ const candidate={...f};
+ const fonts=inheritedFont?[inheritedFont]:han?await chineseAndroidFonts(d,f.original,families):
+  await androidCandidates(harmonyPage(d)?{...d,device:'华为'}:d,f);
+ if(han&&!fonts.length){
+  const font=harmonyPage(d)?'packharmony400':d.interfaceFont==='汉仪 vivo 定制'?'packhy50400':'packvivo400';
+  const px=100*f.h/measure(font,f.original).h;
+  return {...f,font,refFont:font,px,basePx:px};
+ }
+ const match=await fitWeight(d,candidate,fonts,[0],true,Boolean(han));
+ if(han&&!match){const font=fonts[0],px=100*f.h/measure(font,f.original).h;return {...f,font,refFont:font,px,basePx:px}}
+ await fitWeight(d,candidate,[candidate.font],[-.55,-.3,-.15,0,.15,.3,.55],true,Boolean(han));
  if(f.key==='md'&&d.dateParts)candidate.px=candidate.basePx=Math.round(1000*d.dateParts[2].h/measure(candidate.font,'01').h)/10;
  if(f.clock&&!f.clock.extracted)candidate.clock={...f.clock,parts:estimatedClock(candidate)};
  return candidate;
@@ -108,10 +238,23 @@ function applyWeight(f,match){
 async function matchDevice(d){
  const lines=editableFields(d).concat(d.detailAmount?[d.detailAmount]:[]);
  recognizePageFont(d,lines);
- if(!androidBrand(d)&&!harmonyPage(d))return;
+ const families=chineseAndroidFamilies(d);
+ if(!androidBrand(d)&&!families)return;
+ const canFit=f=>f.font===f.refFont&&f.px===f.basePx&&f.edge===f.baseEdge&&!f.charFonts?.some(Boolean);
+ const leaders=new Map();
+ if(families){
+  for(const f of lines){
+   if(!f.groupKey||!canFit(f)||!/\p{Script=Han}/u.test(f.original))continue;
+   const previous=leaders.get(f.groupKey);
+   if(!previous||f.original.length>previous.original.length)leaders.set(f.groupKey,f);
+  }
+  for(const f of leaders.values())applyWeight(f,await matchAndroidField(d,f));
+ }
  for(const f of lines){
-  if(f.font!==f.refFont||f.px!==f.basePx||f.edge!==f.baseEdge)continue;
-  applyWeight(f,await matchAndroidField(d,f));
+  if(!canFit(f))continue;
+  const leader=leaders.get(f.groupKey);
+  if(leader===f)continue;
+  applyWeight(f,await matchAndroidField(d,f,leader?.font));
  }
  if(d.status&&d.device==='OPPO')d.status.icon=oppoStatusIcon(loadedImages.get(d.src),d.status);
 }

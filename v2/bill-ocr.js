@@ -313,6 +313,7 @@ async function detectBill(d,im,psdTraining){
  ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(im,0,0,c.width,c.height);
  const data=await (await blobOf(c,'image/png')).arrayBuffer();
  const lines=editableScreenshotLines(billLines(await readBillText(data),d.w/c.width,d.h/c.height),im).flatMap(l=>splitBillDetails(l,d.w));
+ recognizeHarmonyScreenshot(d,im,lines);
  try{
   if(knownHeader){
    if(!d.status&&!d.shortRide)await detectStatusClock(d,im,lines);
@@ -362,9 +363,14 @@ async function classifyBillLines(d,im,lines,psdTraining){
  if(ali&&(psdTraining?.uniformBill||psdTraining?.reward?.uniformBill||d.system==='iOS'&&/中国光大银行信用购/.test(text)&&/美团App/i.test(text)&&/收款方全称/.test(text)))d.uniformBillFont=true;
  const exchange=wx&&lines.some(l=>/^(?:市场)?汇率$/.test(l.text))&&/标价/.test(text);
  if(exchange&&!statusGeometry(im)){d.croppedBill=true;d.device=d.system='待确认';d.evidence='微信外币账单 · 状态栏不可见'}
- const alipayDetails=ali&&d.system==='iOS'&&lines.some(l=>l.text==='账单详情'&&l.y<d.h*.2);
+ const alipayHeader=ali&&lines.some(l=>l.text==='账单详情'&&l.y<d.h*.2);
+ if(alipayHeader&&d.device==='待确认'&&d.system==='待确认'&&stackedIosSignal(im)){
+  Object.assign(d,{device:'苹果',system:'iOS',evidence:'iOS 状态栏 · 型号待复核'});
+ }
+ const alipayDetails=alipayHeader&&d.system==='iOS';
  if(alipayDetails){
   await recoverAlipayLabels(d,im,lines);
+  await detectAlipayBodyFont(d,im,lines);
   if(!d.layout){d.layout='消费账单详情';d.fieldLayout=true}
  }
  const money=lines.filter(l=>l.y<d.h*.64&&Math.abs(l.x+l.w/2-d.w/2)<d.w*.18&&l.y>d.h*.015&&l.h>d.w*.035&&(/^[+−–—-]?[\d,.]{3,17}$/.test(l.text)||/^[+−–—-]?[\dA-Za-z/,]{1,14}\.[\dOoIl]{2}$/.test(l.text))).sort((a,b)=>b.h-a.h);
@@ -442,6 +448,14 @@ async function classifyBillLines(d,im,lines,psdTraining){
  if(ali)await readAlipayOrderRows(d,im,lines);
  if(wx)d.wechatLayout=merchantProfile?'商家详情':classifyWechat(d,im,lines);
  await readBillBody(d,im,lines);
+ if(wx){
+  for(const field of d.mainText){
+   if(field.role!=='商品'||!/^A\d{3}\d{14}\d{4,18}$/.test(field.original))continue;
+   const match=orderPattern(d,field);
+   const clock=paymentDigits(d,'original').clock;
+   if(match?.i===4&&clock&&field.original.slice(12,16)===clock.slice(0,4))field.linkedProductCode=true;
+  }
+ }
  if(merchantProfile){
   const label=lines.find(l=>l.text.includes('小程序')&&l.x<d.w*.25&&l.y<d.h*.4);
   const name=label&&lines.find(l=>l.x>d.w*.55&&sameTextRow(l,label));
@@ -491,6 +505,100 @@ async function recoverAlipayLabels(d,im,lines){
   }
  }
 }
+function alipayBodyFont(d){return d.uniformBillFont?'pf':'sfDisplay'}
+function stackedIosSignal(im){
+ const clock=statusGeometry(im)?.box;
+ if(!clock)return false;
+ const x=Math.round(im.width*.69),y=Math.max(0,Math.round(clock.y-clock.h*.32));
+ const w=Math.round(im.width*.22),h=Math.round(clock.h*1.65);
+ const {data,width,height}=ticketRegion(im,{x,y,w,h});
+ const bg=data[1];
+ const ink=(x,y)=>Math.abs(data[(y*width+x)*4+1]-bg)>84;
+ const runs=inkColumnBounds({width,height,ink});
+ const bars=runs.slice(0,4);
+ if(bars.length!==4||bars.some((bar,i)=>bar.w<clock.h*.14||bar.w>clock.h*.31||
+  (i&&(bar.x-bars[i-1].right>clock.h*.25||bar.y>=bars[i-1].y||Math.abs(bar.bottom-bars[0].bottom)>clock.h*.08))))return false;
+ return bars.every(bar=>{
+  const column=bar.x+Math.floor(bar.w/2);
+  let segments=0,inside=false;
+  for(let row=bar.y;row<bar.bottom;row++){
+   const active=ink(column,row);
+   if(active&&!inside)segments++;
+   inside=active;
+  }
+  return segments===2;
+ });
+}
+async function detectAlipayBodyFont(d,im,lines){
+ if(d.uniformBillFont)return;
+ const roles=['订单金额','优惠金额','支付时间'];
+ const number=(line,role)=>{
+  const text=line.text.replace(/[−–—]/g,'-');
+  return role==='支付时间'?/^\d{4}-\d{2}-\d{2}\d{2}:\d{2}:\d{2}$/.test(text):billAmountText.test(text);
+ };
+ const rows=[];
+ for(const label of lines){
+  if(label.x>d.w*.24)continue;
+  const role=/立减金?|优惠金额|^折扣$|^优惠券$/.test(label.text)?'优惠金额':label.text;
+  if(!roles.includes(role)||rows.some(row=>row.role===role))continue;
+  const line=lines.find(r=>r.x>label.x+label.w&&r.x<d.w*.61&&r.confidence>=66&&sameTextRow(label,r)&&number(r,role));
+  if(line)rows.push({line,role});
+ }
+ if(rows.length<2)return;
+ const fonts=['pf','sfDisplay'],digits='0123456789';
+ if(typeof resolveLocalRenderFont==='function'){
+  const ready=await Promise.all(fonts.map(font=>resolveLocalRenderFont(font,digits).catch(()=>'')));
+  if(ready.some(state=>!['verified','system'].includes(state)))return;
+ }else{
+  const ready=await Promise.all(fonts.map(font=>document.fonts.load(canvasFont(font),digits).catch(()=>[])));
+  if(ready.some((faces,i)=>!faces.some(face=>face.family===fonts[i])))return;
+ }
+ const votes=[];
+ for(const {line} of rows){
+  const original=line.text.replace(/\s/g,'');
+  const box=readInkLine(im,line,original,'bodyTypeface',2)?.field;
+  const glyphs=box&&billDigitFingerprints(im,box,original);
+  if(!glyphs||glyphs.length<4)continue;
+  const [pf,sf]=fonts.map(font=>glyphs.reduce((sum,g)=>sum+digitFingerprintError(g,font,g.char),0)/glyphs.length);
+  if(Math.min(pf,sf)<.17&&Math.abs(sf-pf)>=.012&&Math.abs(sf-pf)>=.12*Math.max(sf,pf))votes.push(Math.sign(sf-pf));
+ }
+ if(votes.length>=2&&votes.every(vote=>vote===1))d.uniformBillFont=true;
+}
+function normalizedDigitInk(image,x,y,w,h){
+ const c=makeCanvas(20,24),ctx=c.getContext('2d',{willReadFrequently:true});
+ ctx.drawImage(image,x,y,w,h,0,0,20,24);
+ return ctx.getImageData(0,0,20,24).data;
+}
+function billDigitFingerprints(im,box,original){
+ const {runs,alpha}=symbolInk(im,box);
+ if(runs.length!==original.length)return null;
+ return runs.flatMap((run,i)=>{
+  const char=original[i],w=run.right-run.x,h=run.bottom-run.y;
+  if(!/^\d$/.test(char)||h<box.h*.69||w<3)return [];
+  const patch=makeCanvas(w,h),p=patch.getContext('2d'),pixels=p.createImageData(w,h);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++)pixels.data[4*(y*w+x)+3]=255*alpha(run.x+x,run.y+y);
+  p.putImageData(pixels,0,0);
+  return [{char,pixels:normalizedDigitInk(patch,0,0,w,h),ratio:w/h}];
+ });
+}
+const normalizedBillDigits=new WeakMap();
+function digitFingerprintError(glyph,font,char){
+ const ref=renderedInk({font,px:100,edge:0,color:'#000000'},char);
+ if(!ref)return Infinity;
+ if(!normalizedBillDigits.has(ref))normalizedBillDigits.set(ref,normalizedDigitInk(ref.c,ref.l,ref.u,ref.w,ref.h));
+ const expected=normalizedBillDigits.get(ref),observed=glyph.pixels;
+ let error=0;
+ for(let i=3;i<observed.length;i+=4)error+=Math.abs(observed[i]-expected[i]);
+ return error/(255*observed.length/4)+.15*Math.abs(glyph.ratio-ref.w/ref.h);
+}
+function billDigitsAgreeWithInk(im,field,text,font){
+ const glyphs=billDigitFingerprints(im,field,text);
+ return glyphs?.length===(text.match(/\d/g)||[]).length&&glyphs.every(glyph=>{
+  const expected=digitFingerprintError(glyph,font,glyph.char);
+  return expected<.2&&Array.from('0123456789').every(char=>glyph.char===char||expected<digitFingerprintError(glyph,font,char));
+ });
+}
+
 function readAlipayPaymentTime(d,im,lines,line){
  if(d.fields.some(f=>f.key===fullPaymentKey))return false;
  const label=lines.find(l=>l.text==='支付时间'&&l.x<line.x&&sameTextRow(l,line));
@@ -499,7 +607,7 @@ function readAlipayPaymentTime(d,im,lines,line){
  if(!label||!parts||!validDay(parts[1]+parts[3]+parts[5])||line.confidence<70)return false;
  const ink=readInkLine(im,line,text,fullPaymentKey);
  if(!ink)return false;
- d.fields.push(prepare({...ink.field,role:'支付时间',font:'sfDisplay',stableNumericRow:true},d));
+ d.fields.push(prepare({...ink.field,role:'支付时间',font:alipayBodyFont(d),stableNumericRow:true},d));
  return true;
 }
 function alipayOrderKey(label){
@@ -537,7 +645,7 @@ async function readAlipayOrderRows(d,im,lines){
    if(!reads||!format.test(reads))continue;
    field.original=reads;
   }
-  d.fields.push(prepare({...field,defaultAlign:'left',font:d.system==='iOS'?'sfDisplay':field.font},d));
+  d.fields.push(prepare({...field,defaultAlign:'left',font:d.system==='iOS'?alipayBodyFont(d):field.font},d));
  }
 }
 // A long OCR run can contain duplicated characters. Require independent
@@ -850,14 +958,14 @@ async function readBillBody(d,im,lines){
   const contrast=Math.abs(parseInt(f.bg.slice(1,3),16)-parseInt(f.color.slice(1,3),16));
   if(contrast<90)continue;
   if(detailAmount){
-   if(line.x>d.w*.62||!/[0-9]/.test(line.text)||!/^[-+−–—0-9A-Za-z,./)]+$/.test(line.text)){last=null;continue}
+   if(line.x>d.w*.62||!/[0-9]/.test(line.text)||!/^[-+−–—=0-9A-Za-z,./)]+$/.test(line.text)){last=null;continue}
    const fromLine=line.text.replace(/^[−–—]/,'-');
    const value=billAmountText.test(fromLine)&&line.confidence>=60&&ink.columns.length===fromLine.length?
-    fromLine:await verifyBillAmount(im,ink,true);
+    fromLine:await verifyBillAmount(im,ink,true,d.uniformBillFont?'pf':null);
    if(value){
     const key=role==='订单金额'?'orderAmount':'discountAmount';
     const keyId=d.fields.some(field=>field.key===key)?'body'+d.mainText.length:key;
-    const field=prepare({...preserveColoredInk(im,f),key:keyId,original:value,role:role==='订单金额'?role:'优惠金额',font:'sfDisplay',defaultAlign:'left',stableNumericRow:true},d);
+    const field=prepare({...preserveColoredInk(im,f),key:keyId,original:value,role:role==='订单金额'?role:'优惠金额',font:alipayBodyFont(d),defaultAlign:'left',stableNumericRow:true},d);
     (keyId===key?d.fields:d.mainText).push(field);
    }
    last=null;continue;
@@ -1196,13 +1304,13 @@ function amountConnectedInkRuns(im,field,fg,bg){
  return runs.sort((a,b)=>a.center-b.center);
 }
 const billAmountText=/^[+−-]?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)\.[0-9]{2}$/;
-async function verifyBillAmount(im,ink,labeledDetail=false){
+async function verifyBillAmount(im,ink,labeledDetail=false,fontHint=null){
  const {field,columns}=ink;
  if(field.h<12||field.h>250||columns.length<4||columns.length>19)return null;
  const votes=new Map();
- const heights=labeledDetail?[24,52,36,44,40,30]:[36,44,40,30,26];
+ const heights=labeledDetail?[32,42,24,52,36,44,40,30]:[42,54,36,44,40,30,26];
  for(const height of heights){
-  const result=await readBodyValue(im,field,'0123456789,.-+',height,labeledDetail?45:65).catch(()=>null);
+  const result=await readBodyValue(im,field,'0123456789,.-+',height,fontHint?35:labeledDetail?45:65).catch(()=>null);
   if(!result||!billAmountText.test(result.text))continue;
   const value=restoreBillAmountGrouping(im,ink,result.text);
   if(value.length!==columns.length){
@@ -1210,7 +1318,7 @@ async function verifyBillAmount(im,ink,labeledDetail=false){
    if(Math.abs(fg-bg)<65||amountConnectedInkRuns(im,field,fg,bg).length!==value.length)continue;
   }
   const previous=votes.get(value);
-  if(previous!==undefined&&(!labeledDetail||Math.max(previous,result.confidence)>=70))return value;
+  if(previous!==undefined&&(!labeledDetail||Math.max(previous,result.confidence)>=70||fontHint&&billDigitsAgreeWithInk(im,field,value,fontHint)))return value;
   votes.set(value,Math.max(previous??0,result.confidence));
  }
  return null;

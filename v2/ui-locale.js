@@ -16,6 +16,9 @@ const uiStrings=new Map(`
 配置 API|Configure API
 快捷键|Keyboard shortcuts
 项目主页|Projects
+更新日志|Release notes
+暂无更新记录。|No release notes yet.
+知道了|Got it
 返回工作台|Back to workspace
 ← 返回工作台|← Back to workspace
 工作台|Workspace

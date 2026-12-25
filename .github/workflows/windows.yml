@@ -33,7 +33,7 @@ jobs:
           if (!(Test-Path $nsis)) { choco install nsis -y --no-progress }
           & $nsis /INPUTCHARSET UTF8 desktop2/installer.nsi
           if ($LASTEXITCODE) { exit 1 }
-          $setup=Start-Process ./Pitu-2.0.9-Setup-x64.exe -ArgumentList '/S' -PassThru -Wait
+          $setup=Start-Process ./Pitu-2.0.10-Setup-x64.exe -ArgumentList '/S' -PassThru -Wait
           if ($setup.ExitCode) { exit 1 }
           $env:PITU_QA="$env:RUNNER_TEMP\pituQA"
           $exe="$env:LOCALAPPDATA\Programs\Pitu2\bin\Pitu.exe"
@@ -45,4 +45,4 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Pitu-Windows-x64
-          path: Pitu-2.0.9-Setup-x64.exe
+          path: Pitu-2.0.10-Setup-x64.exe

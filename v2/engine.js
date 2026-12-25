@@ -339,11 +339,10 @@ function dateDigitFit(d){
  const digits=d.dateParts.filter(p=>/^\d+$/.test(p.s));
  if(digits.length!==3)return null;
  const metrics=digits.map(p=>measure(year.refFont,p.s));
- const scale=axis=>digits.reduce((sum,p,i)=>sum+p[axis]*metrics[i][axis],0)/
-                    metrics.reduce((sum,m)=>sum+m[axis]*m[axis],0);
- const sx=scale('w'),sy=scale('h');
+ const sy=digits.reduce((sum,p,i)=>sum+p.h*metrics[i].h,0)/
+          metrics.reduce((sum,m)=>sum+m.h*m.h,0);
  const baseline=digits.reduce((sum,p,i)=>sum+p.y+metrics[i].asc*sy,0)/digits.length;
- return {sx,sy,baseline};
+ return {sy,baseline};
 }
 function textAnchor(d,f){
  if(f.textAlign)return f.textAlign;
@@ -394,6 +393,86 @@ function stableSourceGlyphs(im,p,f){
  const samples=sourceDigits(im,{...p,original,bg:f.bg,refColor:f.refColor});
  if(samples&&!sourceGlyphIds.has(samples))sourceGlyphIds.set(samples,++sourceGlyphSequence);
  return samples;
+}
+// Reflow the local span around changed identifier characters. It is safe to
+// redistribute whitespace here, but the original glyph proportions are fixed.
+function linkedIdentifierRaster(im,p,f,value){
+ if(!im||p.s.length!==value.length||!/[0-9]/.test(p.s)||!/^[-A-Za-z0-9]+$/.test(p.s)||
+    !/^[-A-Za-z0-9]+$/.test(value)||f.font!==f.refFont||f.px!==f.basePx||
+    f.edge!==f.baseEdge||f.charFonts?.some(Boolean)||f.glyphSpacing?.text===value||f.aa!=='smooth'||
+    f.tracking!==(f.baseTracking??0)||f.textAlign?.startsWith('justify-'))return null;
+ const samples=sourceDigits(im,{...p,original:p.s,bg:p.bg||f.bg,refColor:p.refColor||f.refColor});
+ if(!samples)return null;
+ const atlas=new Map(samples.map(sample=>[sample.digit,sample]));
+ const changed=Array.from(value,(_,i)=>i).filter(i=>value[i]!==p.s[i]);
+ if(!changed.length)return null;
+ const widths=samples.map(slot=>slot.inkRight-slot.inkLeft);
+ const glyphs=samples.map((slot,i)=>{
+  const source=value[i]===slot.digit?slot:atlas.get(value[i]);
+  if(source)return {source,w:source.inkRight-source.inkLeft,h:p.h,y:0};
+  const rendered=renderedInk({...f,color:'#000000'},value[i]);
+  if(!rendered)return null;
+  const scale=Math.min(f.px/200,p.h/rendered.h);
+  const h=rendered.h*scale;
+  return {rendered,w:rendered.w*scale,h,y:Math.max(0,Math.min(p.h-h,slot.bottom+1-h))};
+ });
+ if(glyphs.some(glyph=>!glyph))return null;
+ const oldGaps=samples.slice(1).map((g,i)=>g.inkLeft-samples[i].inkRight);
+ const sortedGaps=oldGaps.slice().sort((a,b)=>a-b);
+ const typical=Math.max(1,sortedGaps[Math.floor(sortedGaps.length/2)]??2);
+ const pairs=new Map();
+ for(const [i,gap] of oldGaps.entries()){
+  const pair=p.s.slice(i,i+2);
+  if(!pairs.has(pair))pairs.set(pair,[]);
+  pairs.get(pair).push(gap);
+ }
+ const preferred=oldGaps.map((gap,i)=>{
+  const pair=value.slice(i,i+2);
+  if(pair===p.s.slice(i,i+2))return gap;
+  const seen=pairs.get(pair);
+  return seen?Math.round(seen.reduce((sum,n)=>sum+n,0)/seen.length):typical;
+ });
+ const minGap=Math.max(1,Math.floor(typical*.75));
+ let start=Math.max(0,changed[0]-2),end=Math.min(samples.length-1,changed.at(-1)+2);
+ let gaps,flex,delta,capacity;
+ while(true){
+  gaps=preferred.slice(start,end);
+  flex=gaps.map(gap=>Math.max(0,gap-minGap));
+  capacity=flex.reduce((sum,n)=>sum+n,0);
+  const available=samples[end].inkRight-samples[start].inkLeft;
+  const needed=glyphs.slice(start,end+1).reduce((sum,g)=>sum+Math.ceil(g.w),0)+gaps.reduce((sum,n)=>sum+n,0);
+  delta=available-needed;
+  if((delta>=-capacity&&delta<=gaps.length*Math.max(2,typical*.5))||(start===0&&end===samples.length-1))break;
+  start=Math.max(0,start-1);end=Math.min(samples.length-1,end+1);
+ }
+ const adjustment=Math.max(delta,-capacity);
+ const units=adjustment<0?capacity:gaps.length;
+ let x=samples[start].inkLeft,weighted=0,applied=0;
+ const glyphRects=glyphs.map((glyph,i)=>{
+  if(i<start||i>end)return {x:samples[i].inkLeft,y:0,w:widths[i],h:p.h};
+  const rect={x,y:glyph.y,w:glyph.w,h:glyph.h};
+  x+=Math.ceil(glyph.w);
+  if(i<end){
+   const index=i-start;
+   weighted+=adjustment<0?flex[index]:1;
+   const next=Math.round(adjustment*weighted/units);
+   x+=gaps[index]+next-applied;applied=next;
+  }
+  return rect;
+ });
+ const w=Math.max(p.w,x),c=makeCanvas(w+6,p.h+6),ctx=c.getContext('2d');
+ for(const [i,glyph] of glyphs.entries()){
+  const rect=glyphRects[i];
+  if(glyph.source){
+   const source=glyph.source;
+   ctx.drawImage(source.c,source.inkLeft-source.x,0,glyph.w,p.h,rect.x+3,3,glyph.w,p.h);
+  }else {
+   const g=glyph.rendered;
+   ctx.drawImage(g.c,g.l,g.u,g.w,g.h,rect.x+3,rect.y+3,rect.w,rect.h);
+  }
+ }
+ ctx.globalCompositeOperation='source-in';ctx.fillStyle=f.color;ctx.fillRect(0,0,c.width,c.height);
+ return {c,w,h:p.h,glyphRects,sourceIdentifier:true};
 }
 function sampledDigitRun(im,d,p,f,value){
  if(!im||f.addedText||f.font!==f.refFont||f.charFonts?.some(Boolean)||f.edge!==f.baseEdge||
@@ -687,8 +766,11 @@ function scene(d,alignmentKey=null,overlayColor='#e0474d',now=Date.now()){const 
    phaseX=sourceSlots&&f.aa!=='none'?x-Math.round(x):0;
    phaseY=sourceSlots&&f.aa!=='none'?y-Math.round(y):0;
   }
+  const identifier=!locked&&renderValue!==p.s&&(orderKeys.includes(f.key)||f.linkedProductCode)?
+   linkedIdentifierRaster(im,p,f,renderValue):null;
+  if(identifier){x=p.x+offset+f.dx;y=p.y+f.dy;phaseX=phaseY=0}
   const paragraphInk=p.paragraphRow&&p.s===renderValue?trainedTitleRaster(im,{...f,...p,original:p.s,sampledTitle:true},renderValue,p.paragraphRow):null;
-  const g=locked?null:paragraphInk||(!wantsCutout?raster({...f,sourceGlyphs,comparisonCenters:centers,preserveGlyphSlots:!!sourceSlots,dashRuns:null,phoneRuns:null},p,renderValue,f.color,isDateDigit?dateFit:null,phaseX,phaseY):(f.parentField&&trainedTitleRaster(im,f,renderValue))||copy||(punctuation&&im&&!(f.clock&&f.centeredColon!==f.clock.centered)&&samplePunctuation(im,p,f))||(useRowFont&&redrawNumericLine(im,p,f,renderValue))||
+  const g=locked?null:identifier||paragraphInk||(!wantsCutout?raster({...f,sourceGlyphs,comparisonCenters:centers,preserveGlyphSlots:!!sourceSlots,dashRuns:null,phoneRuns:null},p,renderValue,f.color,isDateDigit?dateFit:null,phaseX,phaseY):(f.parentField&&trainedTitleRaster(im,f,renderValue))||copy||(punctuation&&im&&!(f.clock&&f.centeredColon!==f.clock.centered)&&samplePunctuation(im,p,f))||(useRowFont&&redrawNumericLine(im,p,f,renderValue))||
    (!useRowFont&&trainedTitleRaster(im,f,renderValue))||
    (!useRowFont&&!f.charFonts?.some(Boolean)&&f.clock&&!(f.key==='statusClock'&&d.system==='iOS'&&f.centeredColon===f.clock.centered)&&p.s===f.original?wholeClock(f,renderValue):null)||
    (!useRowFont&&!f.charFonts?.some(Boolean)&&!f.textAlign?.startsWith('justify-')&&descriptionRaster(d,f,renderValue))||
@@ -869,7 +951,7 @@ function paintScene(ctx,layout,opacity=0,showAlignment=false){clearSceneInk(ctx,
  if(showAlignment){ctx.save();ctx.globalAlpha=opacity;for(const p of layout.parts)if(p.align)ctx.drawImage(p.align,p.target.x-p.phaseX-3,p.target.y-p.phaseY-3);ctx.restore()}}
 function renderLensParts(ctx,parts){for(const p of parts){if(p.locked){if(p.im)sourcePatch(ctx,p.im,p.src,p.target)}else if(p.g)ctx.drawImage(p.g.c,p.target.x-p.phaseX-3,p.target.y-p.phaseY-3)}}
 // Fit the observed grayscale coverage to local font candidates after normalizing the ink bounds.
-async function fitWeight(d,f,fonts=['wcLight','wcRegular','wcMedium','wcBold'],edges=[-.8,-.5,-.3,-.15,0,.15,.3,.5],matchDensity=false){
+async function fitWeight(d,f,fonts=['wcLight','wcRegular','wcMedium','wcBold'],edges=[-.8,-.5,-.3,-.15,0,.15,.3,.5],matchDensity=false,preferHan=false){
  if(!f.w||!f.h||f.w*f.h>180000)return;
  const im=await loadImg(d.src),pad=4,w=f.w+2*pad,h=f.h+2*pad,c=makeCanvas(w,h),t=c.getContext('2d',{willReadFrequently:true});
  t.drawImage(im,f.x-pad,f.y-pad,w,h,0,0,w,h);
@@ -877,7 +959,16 @@ async function fitWeight(d,f,fonts=['wcLight','wcRegular','wcMedium','wcBold'],e
  const bg=luma(f.bg),fg=luma(f.refColor),contrast=fg-bg;if(Math.abs(contrast)<12)return;
  const raw=t.getImageData(0,0,w,h).data,target=new Float32Array(w*h);
  for(let i=0;i<target.length;i++)target[i]=Math.max(0,Math.min(1,(raw[i*4]*.2126+raw[i*4+1]*.7152+raw[i*4+2]*.0722-bg)/contrast));
- const targetInk=target.reduce((sum,value)=>sum+value,0);
+ const glyphs=preferHan?Array.from(f.original).filter(ch=>ch.trim()):[];
+ const centers=glyphs.some(ch=>!/\p{Script=Han}/u.test(ch))?comparisonCenters(im,{...f,s:f.original},f):null;
+ const weights=centers&&new Float32Array(w).fill(1);
+ if(weights)for(let i=0;i<glyphs.length;i++){
+  if(/\p{Script=Han}/u.test(glyphs[i]))continue;
+  const left=i?Math.round(pad+(centers[i-1][0]+centers[i][0])/2):0;
+  const right=i+1<centers.length?Math.round(pad+(centers[i][0]+centers[i+1][0])/2):w;
+  weights.fill(.2,left,right);
+ }
+ const targetInk=target.reduce((sum,value,i)=>sum+value*(weights?.[i%w]??1),0);
  const xOffsets=matchDensity&&f.key==='statusClock'?[0]:[-.5,0,.5];
  let best={error:Infinity};
  for(const font of fonts){
@@ -888,7 +979,7 @@ async function fitWeight(d,f,fonts=['wcLight','wcRegular','wcMedium','wcBold'],e
    const g=raster({...f,font,refFont:font,edge,px,basePx:px},{...f,s:f.original},f.original,'#000');
    for(const ox of xOffsets)for(const oy of [-.5,0,.5]){
     t.clearRect(0,0,w,h);t.drawImage(g.c,pad-3+ox,pad-3+oy);const a=t.getImageData(0,0,w,h).data;let error=0,ink=0;
-    for(let j=0;j<target.length;j++){const density=a[j*4+3]/255;error+=Math.abs(target[j]-density);ink+=density}
+    for(let j=0;j<target.length;j++){const density=a[j*4+3]/255,importance=weights?.[j%w]??1;error+=Math.abs(target[j]-density)*importance;ink+=density*importance}
     if(matchDensity)error+=Math.abs(ink-targetInk);
     if(error<best.error)best={font,edge,ox,oy,error}
    }

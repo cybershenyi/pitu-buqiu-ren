@@ -538,3 +538,10 @@ dialog:has(#proofPanel){width:min(920px,94vw)}
 .copyline .paragraphEditor{flex:1;border:none;background:transparent}
 .replacementBox .paragraphEditor{padding-right:34px}
 .inlineEdit:has(.paragraphEditor){width:min(310px,90vw);box-sizing:border-box}
+
+.welcomeActions{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px}
+.releaseNotes{display:grid;gap:16px;font-size:14px;line-height:1.6}
+.releaseNotes section+section{padding-top:16px;border-top:1px solid var(--line)}
+.releaseNotes h3{margin:0 0 6px;font-size:15px}
+.releaseNotes ul{margin:0;padding-inline-start:22px}
+.releaseNotes li+li{margin-top:5px}

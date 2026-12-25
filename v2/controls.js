@@ -447,9 +447,9 @@ function showReview(){
  label('软件来源','<select id="appPick">'+[...new Set(['微信','支付宝','猫眼','待确认',d.app])].map(x=>option(x,x,d.app)).join('')+'</select>')+
  label('设备厂商','<select id="devPick">'+devices.map(x=>option(x,x,d.device)).join('')+'</select>')+
  label('系统 / 版本','<select id="sysPick"></select>')+label('机型（可选，人工确认后填写）','<input id="modelPick" value="'+esc(d.model||'')+'" placeholder="保留空白以显示推测机型">')+
- label('判断依据','<select id="basis">'+['状态栏','正文字形','尺寸推测 · 待复核','人工指定','待确认'].map(x=>option(x,x,d.evidence||(d.known?'状态栏':'待确认'))).join('')+'</select>')+
+ label('判断依据','<select id="basis">'+[...new Set(['状态栏','正文字形','尺寸推测 · 待复核','人工指定','待确认',d.evidence].filter(Boolean))].map(x=>option(x,x,d.evidence||(d.known?'状态栏':'待确认'))).join('')+'</select>')+
  '<div class="dialogfoot"><button id="saveReview" class="primary">保存复核</button></div>');
- function pick(brand,value){$('#sysPick').innerHTML=['待确认',...(systems[brand]||[])].map(x=>option(x,x,value)).join('')}
+ function pick(brand,value){$('#sysPick').innerHTML=[...new Set(['待确认',...(systems[brand]||[]),value].filter(Boolean))].map(x=>option(x,x,value)).join('')}
  pick(d.device,d.system);$('#devPick').onchange=e=>{pick(e.target.value,e.target.value==='苹果'?'iOS':'待确认');$('#modelPick').value=''};
  $('#saveReview').onclick=async e=>{const button=e.currentTarget;button.disabled=true;try{d.device=$('#devPick').value;d.system=$('#sysPick').value;d.model=$('#modelPick').value.trim();d.app=$('#appPick').value;d.evidence=$('#basis').value;d.known=false;button.textContent='正在比对原图…';await matchDevice(d);if(button.isConnected&&$('#dlg').open)$('#dlg').close();render()}finally{button.disabled=false;button.textContent='保存'}}
 }
@@ -595,7 +595,7 @@ async function boot(){
 
 }
 const workspaceBoot=Promise.resolve().then(boot);
-workspaceBoot.catch(e=>msg('工作台初始化失败：'+e.message));
+workspaceBoot.then(showFirstLaunchReleaseNotes).catch(e=>msg('工作台初始化失败：'+e.message));
 
 function colorFromHex(hex,grayHue=0){
  const [r,g,b]=hex.match(/[\da-f]{2}/gi).map(x=>parseInt(x,16)/255);

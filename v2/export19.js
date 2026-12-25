@@ -130,33 +130,41 @@ function animateExportCanvas(rect,duration,draw,done){
 function quickExportFlight(image,done){
  const paper=$('#boardRow .paper')?.getBoundingClientRect(),view=$('#viewport')?.getBoundingClientRect();
  if(!paper||!view||matchMedia('(prefers-reduced-motion: reduce)').matches){done();return}
- const x=Math.max(paper.x,view.x,0),y=Math.max(paper.y,view.y,0);
- const w=Math.min(paper.right,view.right,innerWidth)-x,h=Math.min(paper.bottom,view.bottom,innerHeight)-y;
- if(w<1||h<1){done();return}
  const b=image.getBoundingClientRect(),iw=image.naturalWidth,ih=image.naturalHeight;
+ const startScale=Math.min(paper.width/iw,paper.height/ih);
+ const imageX=paper.x+(paper.width-iw*startScale)/2,imageY=paper.y+(paper.height-ih*startScale)/2;
+ const x=Math.max(imageX,view.x,0),y=Math.max(imageY,view.y,0);
+ const w=Math.min(imageX+iw*startScale,view.right,innerWidth)-x,h=Math.min(imageY+ih*startScale,view.bottom,innerHeight)-y;
+ if(w<1||h<1){done();return}
  const scale=Math.min(b.width/iw,b.height/ih),dw=iw*scale,dh=ih*scale;
  const dx=b.x+(b.width-dw)/2,dy=b.y+(b.height-dh)/2;
  const lerp=(a,b,t)=>a+(b-a)*t;
  return animateExportCanvas({x:0,y:0,width:innerWidth,height:innerHeight},900,(ctx,t)=>{
   const u=Math.max(0,(t-.32)/.68),v=u<.5?4*u*u*u:1-Math.pow(-2*u+2,3)/2;
   const elevation=1-Math.pow(1-Math.min(t/.24,1),3),lift=.05*elevation;
-  const box=[lerp(x-w*lift/2,dx,v),lerp(y-h*lift/2-Math.min(8,h*.02)*elevation,dy,v),lerp(w*(1+lift),dw,v),lerp(h*(1+lift),dh,v)];
+  const srcX=lerp((x-imageX)/startScale,0,v),srcY=lerp((y-imageY)/startScale,0,v);
+  const srcWidth=lerp(w/startScale,iw,v),srcHeight=lerp(h/startScale,ih,v);
+  const zoom=lerp(startScale*(1+lift),scale,v);
+  const box=[lerp(x-w*lift/2,dx,v),lerp(y-h*lift/2-Math.min(8,h*.02)*elevation,dy,v),srcWidth*zoom,srcHeight*zoom];
   ctx.shadowColor='rgba(0,0,0,'+(.5*elevation)+')';ctx.shadowBlur=14;ctx.shadowOffsetY=6;
-  ctx.drawImage(image,lerp((x-paper.x)*iw/paper.width,0,v),lerp((y-paper.y)*ih/paper.height,0,v),lerp(w*iw/paper.width,iw,v),lerp(h*ih/paper.height,ih,v),...box);
+  ctx.drawImage(image,srcX,srcY,srcWidth,srcHeight,...box);
   if(t<.16){ctx.save();ctx.shadowColor='transparent';ctx.fillStyle='rgba(255,255,255,'+(.133*(1-t/.16))+')';ctx.fillRect(...box);ctx.restore()}
  },done);
 }
 function quickExportDust(image,rect,done){
  let seed=19;const rand=()=>((seed=(Math.imul(1664525,seed)+1013904223)>>>0)>>>8)/16777216;
+ const scale=Math.min(rect.width/image.naturalWidth,rect.height/image.naturalHeight);
+ const w=image.naturalWidth*scale,h=image.naturalHeight*scale;
+ const ox=(rect.width-w)/2,oy=(rect.height-h)/2;
  const grains=[];
- for(let y=0;y<rect.height;y+=6)for(let x=0;x<rect.width;x+=6)
-  grains.push([x,y,(rand()-.38)*70,-12-rand()*66,.14*x/rect.width+.24*rand()]);
- const sx=image.naturalWidth/rect.width,sy=image.naturalHeight/rect.height;
+ for(let y=0;y<h;y+=6)for(let x=0;x<w;x+=6)
+  grains.push([x,y,(rand()-.38)*70,-12-rand()*66,.14*x/w+.24*rand()]);
  return animateExportCanvas({x:rect.x-70,y:rect.y-80,width:rect.width+140,height:rect.height+92},560,(ctx,t)=>{
   for(const [x,y,dx,dy,delay] of grains){
    const age=Math.max(0,(t-delay)/(1-delay)),s=1-.9*age;
    ctx.globalAlpha=1-age;
-   ctx.drawImage(image,x*sx,y*sy,6*sx,6*sy,70+x+3*(1-s)+dx*age*age,80+y+3*(1-s)+dy*age*age,6*s,6*s);
+   const patchW=Math.min(6,w-x),patchH=Math.min(6,h-y);
+   ctx.drawImage(image,x/scale,y/scale,patchW/scale,patchH/scale,70+ox+x+3*(1-s)+dx*age*age,80+oy+y+3*(1-s)+dy*age*age,patchW*s,patchH*s);
   }
  },done);
 }
@@ -185,9 +193,9 @@ function showQuickExportCard(blob, saved, info) {
  image.onload=()=>{
   const factor=Math.min(1,96/Math.max(image.naturalWidth,image.naturalHeight));
   const icon=document.createElement('canvas');
-  icon.width=Math.max(1,Math.round(image.naturalWidth*factor));
-  icon.height=Math.max(1,Math.round(image.naturalHeight*factor));
-  icon.getContext('2d').drawImage(image,0,0,icon.width,icon.height);
+  icon.width=Math.max(1,Math.ceil(image.naturalWidth*factor));
+  icon.height=Math.max(1,Math.ceil(image.naturalHeight*factor));
+  const ctx=icon.getContext('2d');ctx.scale(factor,factor);ctx.drawImage(image,0,0);
   dragIcon=icon.toDataURL();
   preview.title=preview.getAttribute('aria-label')||'查看预览';folder.title='进入文件夹';
   preview.setAttribute('aria-label','查看预览');folder.setAttribute('aria-label','进入文件夹');

@@ -238,6 +238,69 @@ function modal(title,body,anchor=lastDialogTrigger||$('#importBtn')){const dlg=$
 $('#dlg').addEventListener('click',e=>{
  if(e.target.closest('.dialoghead .closebtn')){e.currentTarget.close();return}
  if(e.target!==e.currentTarget)return;const r=e.currentTarget.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)e.currentTarget.close()});
+// Keep releases newest first. The first-launch dialog only shows the running build's entry.
+const releaseNotes=new Map([
+ ['2.0.10',[
+  '新增更新日志。新版首次打开时会显示本版变化，也可从欢迎页或项目主页随时回看。',
+  '优化鸿蒙截图识别，结合状态栏和数字字形，减少误判为苹果设备。',
+  '华为和 vivo 的中文字段和中文、数字混排字段优先匹配中文字体，同一段里的数字沿用选中的字体。',
+  '支付宝 iOS 账单可按原图字形区分苹方正文和 SF Pro Display 正文数字。',
+  '修复账单日期联动后编号数字挤在一起的问题。替换数字保持原字形比例，优先调整附近的字距。',
+ ]],
+ ['2.0.9',[
+  '改进闲鱼 iOS 订单识别，区分宝贝标题、商品单价、成交价和明细数字。',
+  '按原图笔画核对人民币符号。编辑时沿用原图的人民币符号和遮罩星号。',
+  '新截图默认走通用识别，无法分类的文字可在画布中复核。',
+  '快速导出的按钮移到缩略图下方。单击缩略图预览，按住后移动可拖出文件。',
+ ]],
+]);
+const releaseVersion=document.title.match(/\b\d+\.\d+\.\d+\b/)?.[0];
+function availableReleaseNotes(){
+ const version=releaseVersion?.match(/^(\d+)\.(\d+)\.(\d+)/)?.slice(1).map(Number);
+ if(!version)return [];
+ return [...releaseNotes].filter(([label])=>{
+  const parts=label.split('.').map(Number);
+  const firstDifference=parts.findIndex((part,i)=>part!==version[i]);
+  return firstDifference<0||parts[firstDifference]<version[firstDifference];
+ });
+}
+function showReleaseNotes(entries,anchor=null){
+ const sections=entries.map(([version,notes])=>'<section><h3>'+esc(version)+'</h3><ul>'+
+  notes.map(note=>'<li>'+esc(note)+'</li>').join('')+'</ul></section>').join('');
+ modal('更新日志','<div class="releaseNotes">'+(sections||'<p>暂无更新记录。</p>')+
+  '</div><div class="dialogfoot"><button type="button" class="primary" id="closeReleaseNotes">知道了</button></div>',anchor);
+ const dialog=$('#dlg'),heading=$('#dialogBody h2'),close=$('#closeReleaseNotes');
+ heading.id='releaseNotesHeading';
+ dialog.setAttribute('aria-labelledby',heading.id);
+ dialog.addEventListener('close',()=>dialog.removeAttribute('aria-labelledby'),{once:true});
+ close.onclick=()=>dialog.close();
+ close.focus();
+}
+function showFirstLaunchReleaseNotes(){
+ if(window.__PITU_QA__||window.pituMcp?.trainingOnly||!releaseNotes.has(releaseVersion))return;
+ const seenKey='glyphdesk.releaseNotesSeen.'+releaseVersion;
+ try{if(localStorage.getItem(seenKey))return}catch{}
+ const dialog=$('#dlg');
+ if(dialog.open){
+  dialog.addEventListener('close',showFirstLaunchReleaseNotes,{once:true});
+  return;
+ }
+ showReleaseNotes([[releaseVersion,releaseNotes.get(releaseVersion)]]);
+ try{localStorage.setItem(seenKey,'1')}catch{}
+}
+function releaseNotesButton(){
+ const button=document.createElement('button');
+ button.className='border';button.type='button';button.dataset.releaseNotes='';
+ button.textContent='更新日志';
+ button.onclick=()=>showReleaseNotes(availableReleaseNotes(),dialogAnchor(button));
+ return button;
+}
+$('#homeOpen').after(releaseNotesButton());
+const welcomeActions=document.createElement('div');
+welcomeActions.className='welcomeActions';
+const welcomeImport=$('#emptyAssets [data-import]');
+welcomeImport.after(welcomeActions);
+welcomeActions.append(welcomeImport,releaseNotesButton());
 function review(){showReview()}
 function importModal(){modal('导入截图','<button class="dzone" style="width:100%" id="pickFiles">'+ic('import')+'<b>将图片拖到这里</b><small>或点此选择多张图片</small></button><p class="hint">支持 PNG、JPEG 和浏览器可读取的图片格式。复制图片后，按 ⌘ V 可直接加入工作区。</p>');$('#pickFiles').onclick=()=>$('#picker').click()}
 $('#importBtn').onclick=importModal;all('[data-import]').forEach(b=>b.onclick=importModal);
@@ -261,7 +324,7 @@ async function importFiles(files,{restoreExampleAnnotations=false}={}){
     await referenceReady;
     const hash=crypto.subtle?Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer())),n=>n.toString(16).padStart(2,'0')).join(''):null;
     try{
-     if(restoreExampleAnnotations&&hash){
+     if(hash&&(restoreExampleAnnotations||trainingSamples[hash]?.manualAnnotations===true)){
       d.importHash=hash;
       if(await applyTraining(d)){d.usedProfile=true;return}
       delete d.importHash;

@@ -62,13 +62,19 @@ function localFontRenderState(id,text){
  }
  const same=(a,b)=>a.every((pixel,i)=>pixel===b[i]);
  const primary=fontFamily({font:id},true).split(',')[0];
- const withMono=paint(primary+',monospace'),withSerif=paint(primary+',serif');
- const mono=paint('monospace'),serif=paint('serif');
+ const [plain,serifStack]=/\p{Script=Han}/u.test(sample)?
+  ['\"PingFang SC\",\"Microsoft YaHei\",sans-serif','\"Songti SC\",SimSun,serif']:['monospace','serif'];
+ const withMono=paint(primary+','+plain),withSerif=paint(primary+','+serifStack);
+ const mono=paint(plain),serif=paint(serifStack);
  const fallback=same(withMono,mono)&&same(withSerif,serif);
  const state=fallback?'fallback':!same(withMono,withSerif)?'partial':localFaceFiles.has(primary)?'verified':'system';
  if(localRenderChecks.size>150)localRenderChecks.clear();
  localRenderChecks.set(tag,state);
  return state;
+}
+
+function fontCoversHan(id,han){
+ return Array.from(han).every(ch=>['verified','system'].includes(localFontRenderState(id,ch)));
 }
 
 async function resolveLocalRenderFont(id,text){

@@ -94,7 +94,7 @@ function locateOrder(d,f,p,previousDate){
 }
 function syncLinkedOrders(d,source,previous){
  if(!linkedKeys.includes(source.key)||d.linkOrders===false)return;
- const orders=d.fields.filter(f=>orderKeys.includes(f.key));
+ const orders=editableFields(d).filter(f=>orderKeys.includes(f.key)||f.linkedProductCode);
  if(orderKeys.includes(source.key)){
   const p=orderPattern(d,source),at=locateOrder(d,source,p,previous.date);
   if(at<0||!isValid(source,d))return;
@@ -124,7 +124,7 @@ function syncLinkedOrders(d,source,previous){
   f.value=f.value.slice(0,at)+nextDay+clock+f.value.slice(at+p.len);
  }
 }
-function linkedValues(d){return Object.fromEntries(d.fields.filter(f=>linkedKeys.includes(f.key)).map(f=>[f.key,f.value]))}
+function linkedValues(d){return Object.fromEntries(editableFields(d).filter(f=>linkedKeys.includes(f.key)||f.linkedProductCode).map(f=>[f.key,f.value]))}
 function randomClockPart(f,slot){
  const parts=normalTime(f.value).split(':');
  if(parts.length!==f.original.split(':').length||slot>=parts.length){msg('请先按 时:分:秒 输入时间');return}
