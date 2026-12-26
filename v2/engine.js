@@ -151,6 +151,24 @@ function editedRun(font,original,value,centers,scale,asc){
  });
  return {items,width:right*scale};
 }
+function timestampRun(f,value,centers,scale){
+ const original=Array.from(f.original.replace(/\s/g,''));
+ const chars=Array.from(value.replace(/\s/g,''));
+ metricCtx.font=canvasFont(f.font);
+ let right=0,previousSourceRight=0;
+ const items=chars.map((text,i)=>{
+  const source=measure(f.font,original[i]),target=measure(f.font,text);
+  const midpoint=glyphMidpoint(f.font,original[i],scale);
+  const sourceLeft=centers[i][0]/scale-midpoint.x-source.left;
+  const gap=i?Math.max(0,sourceLeft-previousSourceRight):0;
+  const x=right+gap+target.left;
+  const y=centers[i][1]/scale-midpoint.y;
+  right+=gap+target.w;
+  previousSourceRight=sourceLeft+source.w;
+  return {text,x,y};
+ });
+ return {items,width:right*scale};
+}
 function trackedRun(f,value,sx,metric,splitGlyphs=false,trainedStarts=null){
  if((!f.tracking&&!splitGlyphs&&!trainedStarts)||Array.from(value).length<2)
   return {width:metric.w*sx,items:[{text:value,x:metric.left}]};
@@ -263,7 +281,7 @@ function raster(f,p,val,color,dateFit=null,phaseX=0,phaseY=0){
  const centers=f.comparisonCenters;
  const stable=f.preserveGlyphSlots&&centers;
  const originalChars=stable?Array.from(p.s).filter(ch=>ch.trim()):null;
- const run=centers&&!stable&&val!==p.s?editedRun(f.font,p.s,val,centers,sx,m.asc):centers?{width:p.w,items:Array.from(val).filter(ch=>ch.trim()).map((text,i)=>{
+ const run=f.timestampSourceGaps&&centers&&fullPaymentParts(val)?timestampRun(f,val,centers,sx):centers&&!stable&&val!==p.s?editedRun(f.font,p.s,val,centers,sx,m.asc):centers?{width:p.w,items:Array.from(val).filter(ch=>ch.trim()).map((text,i)=>{
   const mid=glyphMidpoint(f.font,text,sx);
   const original=originalChars?.[i]||text;
   const originalMid=original===text?mid:glyphMidpoint(f.font,original,sx);
@@ -316,7 +334,7 @@ function raster(f,p,val,color,dateFit=null,phaseX=0,phaseY=0){
    const mask=makeCanvas(cw,ch),mctx=mask.getContext('2d');
    run.items.forEach((item,index)=>{
     const sample=sourceGlyph(item,index);
-    if(sample)mctx.drawImage(sample.c,pad+sample.x+phaseX,pad+phaseY);
+    if(sample)mctx.drawImage(sample.c,pad+sample.x+phaseX,pad+phaseY-sample.topPadding);
    });
    mctx.globalCompositeOperation='source-in';mctx.fillStyle=color;mctx.fillRect(0,0,cw,ch);
    ctx.drawImage(mask,0,0);
@@ -353,13 +371,15 @@ function textAnchor(d,f){
  return 'left';
 }
 const digitSamples=new WeakMap();
-function sourceDigits(im,run){
+function sourceDigits(im,run,verticalPadding=0){
  if(![run.bg,run.refColor||run.color].every(c=>/^#[0-9a-f]{6}$/i.test(c)))return null;
  let cache=digitSamples.get(im);
  if(!cache){cache=new Map();digitSamples.set(im,cache)}
- const id=[run.x,run.y,run.w,run.h,run.original,run.bg,run.refColor||run.color].join('/');
+ const id=[run.x,run.y,run.w,run.h,run.original,run.bg,run.refColor||run.color,verticalPadding].join('/');
  if(cache.has(id))return cache.get(id);
- const {data,width,height}=ticketRegion(im,run);
+ const topPadding=Math.min(verticalPadding,Math.max(0,run.y));
+ const bottomPadding=Math.min(verticalPadding,Math.max(0,im.height-run.y-run.h));
+ const {data,width,height}=ticketRegion(im,{...run,y:run.y-topPadding,h:run.h+topPadding+bottomPadding});
  const rgb=s=>[1,3,5].map(i=>parseInt(s.slice(i,i+2),16));
  const bg=rgb(run.bg),fg=rgb(run.refColor||run.color);
  const channel=[0,1,2].sort((a,b)=>Math.abs(fg[b]-bg[b])-Math.abs(fg[a]-bg[a]))[0];
@@ -372,6 +392,16 @@ function sourceDigits(im,run){
   for(let y=0;y<height&&!hit;y++)hit=coverage(x,y)>.45;
   if(hit){if(columns.at(-1)?.end===x)columns.at(-1).end++;else columns.push({x,end:x+1})}
  }
+ if(verticalPadding&&/^\p{Script=Han}+$/u.test(run.original)&&columns.length>run.original.length){
+  const pitch=width/run.original.length,cells=[];
+  for(const r of columns){
+   const slot=Math.floor((r.x+r.end)/2/pitch);
+   if(r.x<(slot-.22)*pitch||r.end>(slot+1.22)*pitch){cells.length=0;break}
+   if(cells[slot])cells[slot].end=r.end;
+   else cells[slot]={...r};
+  }
+  if(cells.filter(Boolean).length===run.original.length)columns.splice(0,columns.length,...cells);
+ }
  const samples=columns.length===run.original.length?columns.map(({x,end},i)=>{
   const left=Math.max(0,x-2,i?Math.ceil((columns[i-1].end+x)/2):0);
   const right=Math.min(width,end+2,columns[i+1]?Math.ceil((end+columns[i+1].x)/2):width);
@@ -380,19 +410,99 @@ function sourceDigits(im,run){
   ctx.putImageData(mask,0,0);
   let top=height,bottom=-1;
   for(let y=0;y<height;y++)for(let j=x;j<end;j++)if(coverage(j,y)>.45){top=Math.min(top,y);bottom=Math.max(bottom,y)}
-  return {digit:run.original[i],x:left,inkLeft:x,inkRight:end,w,c,top,bottom};
+  return {digit:run.original[i],x:left,inkLeft:x,inkRight:end,w,c,top:top-topPadding,bottom:bottom-topPadding,topPadding,sourceX:run.x+left,sourceY:run.y-topPadding,bg:run.bg};
  }):null;
  cache.set(id,samples);return samples;
 }
 const sourceGlyphIds=new WeakMap();
 let sourceGlyphSequence=0;
-function stableSourceGlyphs(im,p,f){
+function xiaomiBillBody(d,f){
+ return d.app==='支付宝'&&d.device==='小米'&&f.refFont==='packmiRegular400'&&
+  /^(?:付款方式|支付方式|商品说明|收款方全称)(?: · |$)/.test(f.role)&&/^\p{Script=Han}+$/u.test(f.original);
+}
+function stableSourceGlyphs(im,p,f,sampleBody=false){
  const original=p.s.replace(/\s/g,'');
- if(!hasPaymentEditor(f)&&!(f.stableNumericRow&&f.key==='order'&&/^\d+$/.test(original)))return null;
+ if(!sampleBody&&!hasPaymentEditor(f)&&!(f.stableNumericRow&&f.key==='order'&&/^\d+$/.test(original)))return null;
  if(f.aa!=='smooth'||f.edge!==f.baseEdge)return null;
- const samples=sourceDigits(im,{...p,original,bg:f.bg,refColor:f.refColor});
+ const samples=sourceDigits(im,{...p,original,bg:f.bg,refColor:f.refColor},sampleBody?3:0);
  if(samples&&!sourceGlyphIds.has(samples))sourceGlyphIds.set(samples,++sourceGlyphSequence);
  return samples;
+}
+const timestampFallbackEdges=new WeakMap();
+function timestampFallbackEdge(f,slots){
+ if(timestampFallbackEdges.has(slots))return timestampFallbackEdges.get(slots);
+ const density=(canvas,x,y,w,h)=>{
+  const pixels=canvas.getContext('2d').getImageData(x,y,w,h).data;
+  let ink=0;
+  for(let i=3;i<pixels.length;i+=4)ink+=pixels[i]/255;
+  return ink/(w*h);
+ };
+ const references=[...new Map(slots.filter(sample=>/^[0245689]$/.test(sample.digit)).map(sample=>[sample.digit,sample])).values()];
+ const samples=references.map(sample=>({
+  digit:sample.digit,
+  ink:density(sample.c,sample.inkLeft-sample.x,sample.top+sample.topPadding,
+   sample.inkRight-sample.inkLeft,sample.bottom-sample.top+1)
+ }));
+ let best=f.baseEdge,error=Infinity;
+ if(samples.length>=3)for(const offset of [0,-.15,.15,-.3,.3,-.45,.45,-.6,.6]){
+  const edge=f.baseEdge+offset;
+  const differences=samples.flatMap(({digit,ink})=>{
+   const glyph=renderedInk({...f,edge,color:'#000000'},digit);
+   return glyph?[Math.abs(ink-density(glyph.c,glyph.l,glyph.u,glyph.w,glyph.h))]:[];
+  }).sort((a,b)=>a-b);
+  if(differences.length!==samples.length)continue;
+  const score=differences[Math.floor(differences.length/2)]+Math.abs(offset)*.005;
+  if(score<error){error=score;best=edge}
+ }
+ timestampFallbackEdges.set(slots,best);
+ return best;
+}
+function timestampSampleRaster(im,d,p,f,value){
+ if(!im||d.app!=='支付宝'||d.device!=='小米'||f.font!=='packmiRegular400'||
+    ![fullPaymentKey,'bodyRideTime'].includes(f.key)||!fullPaymentParts(p.s)||!fullPaymentParts(value)||
+    value===p.s||f.font!==f.refFont||f.px!==f.basePx||f.edge!==f.baseEdge||f.charFonts?.some(Boolean)||
+    f.aa!=='smooth'||f.centeredColon||f.tracking!==(f.baseTracking??0)||f.textAlign?.startsWith('justify-'))return null;
+ const slots=sourceDigits(im,{...p,original:p.s.replace(/\s/g,''),bg:f.bg,refColor:f.refColor},3);
+ if(!slots)return null;
+ const atlas=new Map(slots.map(sample=>[sample.digit,sample]));
+ for(const peer of editableFields(d)){
+  if(peer===f||![fullPaymentKey,'bodyRideTime'].includes(peer.key)||peer.refFont!==f.refFont||
+     peer.h!==p.h||!fullPaymentParts(peer.original))continue;
+  const samples=sourceDigits(im,{...peer,original:peer.original.replace(/\s/g,'')},3);
+  for(const sample of samples||[])if(!atlas.has(sample.digit))atlas.set(sample.digit,sample);
+ }
+ let right=0;
+ const glyphs=Array.from(value.replace(/\s/g,''),(char,i)=>{
+  const slot=slots[i],source=char===slot.digit?slot:atlas.get(char);
+  const x=i?right+slot.inkLeft-slots[i-1].inkRight:slot.inkLeft;
+  const rendered=source?null:renderedInk({...f,edge:timestampFallbackEdge(f,slots),color:'#000000'},char);
+  if(!source&&!rendered)return null;
+  const scale=rendered?Math.min(f.px/200,p.h/rendered.h):1;
+  const w=source?source.inkRight-source.inkLeft:rendered.w*scale;
+  const h=source?p.h:rendered.h*scale;
+  right=x+Math.ceil(w);
+  return {source,rendered,x,w,h,scale,y:source?0:Math.max(0,Math.min(p.h-h,slot.bottom+1-h))};
+ });
+ if(glyphs.some(glyph=>!glyph))return null;
+ const c=makeCanvas(right+6,p.h+6),ctx=c.getContext('2d');
+ const sourceCopies=[];
+ for(const {source,rendered,x,y,w,h,scale} of glyphs){
+  if(source){
+   const dx=x+source.x-source.inkLeft,dy=-source.topPadding;
+   if(f.color===f.refColor&&source.bg===f.bg){
+    sourceCopies.push({x:source.sourceX-p.x,y:source.sourceY-p.y,dx,dy,w:source.c.width,h:source.c.height});
+   }
+   ctx.drawImage(source.c,3+dx,3+dy);
+  }
+  else{
+   // Keep the antialiased fringe around the measured ink at the same scale.
+   const edge=2,padding=edge*scale;
+   ctx.drawImage(rendered.c,rendered.l-edge,rendered.u-edge,rendered.w+2*edge,rendered.h+2*edge,
+    3+x-padding,3+y-padding,w+2*padding,h+2*padding);
+  }
+ }
+ ctx.globalCompositeOperation='source-in';ctx.fillStyle=f.color;ctx.fillRect(0,0,c.width,c.height);
+ return {c,w:right,h:p.h,sampledTimestamp:true,sourceCopies};
 }
 // Reflow the local span around changed identifier characters. It is safe to
 // redistribute whitespace here, but the original glyph proportions are fixed.
@@ -703,6 +813,12 @@ function scene(d,alignmentKey=null,overlayColor='#e0474d',now=Date.now()){const 
    (byKey[f.key]||=[]).push(target);return 0;
   }
   const al=!f.addedText&&f.key===alignmentKey;
+  const sampledBody=xiaomiBillBody(d,f)&&f.font===f.refFont&&f.edge===f.baseEdge&&
+   /^\p{Script=Han}+$/u.test(value)&&Array.from(value).length===Array.from(p.s).length&&value!==p.s;
+  if(sampledBody){
+   const reference=editableFields(d).find(field=>xiaomiBillBody(d,field)&&/^(付款方式|支付方式)$/.test(field.role));
+   if(reference)f={...f,edge:reference.baseEdge,baseEdge:reference.baseEdge};
+  }
   const keepEditedValue=f.paymentDateOffset!=null||/^(?:year|md|time|chatMessageTime|callLog(?:Date|Time)\d*|receiptPaymentDate|receiptPaymentTime|(?:sent|received)(?:Year|Month|Day))$/.test(f.key);
   // 叠印态下未改文案时仍用原图字样做原值叠合；一旦输入了新文案，就以新文案叠印，方便对照微调字距。
   const renderValue=al&&!keepEditedValue&&value===p.s?p.s:value;
@@ -754,23 +870,26 @@ function scene(d,alignmentKey=null,overlayColor='#e0474d',now=Date.now()){const 
    f.font===f.refFont&&f.px===f.basePx&&f.tracking===(f.baseTracking??0)&&!f.charFonts&&!f.textAlign?.startsWith('justify-');
   // Keep the source glyph slots on compatible single-row edits. Inference
   // can fail for touching glyphs or radicals, so retain normal shaping there.
-  const fixedSlots=(al||useRowFont||f.stableNumericRow)&&!locked&&!wantsCutout&&!f.addedText&&!f.clock&&
+  const fixedSlots=f.sourceSlots!==false&&(al||useRowFont||f.stableNumericRow)&&!locked&&!wantsCutout&&!f.addedText&&!f.clock&&
    !f.chatBubble&&!f.wrappedRows&&!f.receiptRow&&!isDateDigit&&p.s===f.original&&
    f.font===f.refFont&&f.px===f.basePx&&f.tracking===(f.baseTracking??0)&&!f.charFonts&&!f.textAlign?.startsWith('justify-')&&
    Array.from(renderValue,ch=>ch.trim()?'x':' ').join('')===Array.from(p.s,ch=>ch.trim()?'x':' ').join('');
-  const sourceSlots=fixedSlots?comparisonCenters(im,p,f):null;
-  const sourceGlyphs=sourceSlots?stableSourceGlyphs(im,p,f):null;
+  const bodyGlyphs=fixedSlots&&sampledBody?stableSourceGlyphs(im,p,f,true):null;
+  const sourceSlots=fixedSlots?(bodyGlyphs?.map(g=>[(g.inkLeft+g.inkRight)/2,(g.top+g.bottom+1)/2])||comparisonCenters(im,p,f)):null;
+  const sourceGlyphs=bodyGlyphs||(sourceSlots&&(!f.timestampSourceGaps||renderValue===p.s)?stableSourceGlyphs(im,p,f):null);
   const centers=sourceSlots||(!f.stableNumericRow&&(compare||editing)?comparisonCenters(im,p,f):null);
   if(centers){
    x=p.x+offset+f.dx;y=p.y+f.dy;
    phaseX=sourceSlots&&f.aa!=='none'?x-Math.round(x):0;
    phaseY=sourceSlots&&f.aa!=='none'?y-Math.round(y):0;
   }
+  const timestamp=!locked&&!wantsCutout?timestampSampleRaster(im,d,p,f,renderValue):null;
+  if(timestamp){x=p.x+offset+f.dx;y=p.y+f.dy;phaseX=phaseY=0}
   const identifier=!locked&&renderValue!==p.s&&(orderKeys.includes(f.key)||f.linkedProductCode)?
    linkedIdentifierRaster(im,p,f,renderValue):null;
   if(identifier){x=p.x+offset+f.dx;y=p.y+f.dy;phaseX=phaseY=0}
   const paragraphInk=p.paragraphRow&&p.s===renderValue?trainedTitleRaster(im,{...f,...p,original:p.s,sampledTitle:true},renderValue,p.paragraphRow):null;
-  const g=locked?null:identifier||paragraphInk||(!wantsCutout?raster({...f,sourceGlyphs,comparisonCenters:centers,preserveGlyphSlots:!!sourceSlots,dashRuns:null,phoneRuns:null},p,renderValue,f.color,isDateDigit?dateFit:null,phaseX,phaseY):(f.parentField&&trainedTitleRaster(im,f,renderValue))||copy||(punctuation&&im&&!(f.clock&&f.centeredColon!==f.clock.centered)&&samplePunctuation(im,p,f))||(useRowFont&&redrawNumericLine(im,p,f,renderValue))||
+  const g=locked?null:timestamp||identifier||paragraphInk||(!wantsCutout?raster({...f,sourceGlyphs,comparisonCenters:centers,preserveGlyphSlots:!!sourceSlots,dashRuns:null,phoneRuns:null},p,renderValue,f.color,isDateDigit?dateFit:null,phaseX,phaseY):(f.parentField&&trainedTitleRaster(im,f,renderValue))||copy||(punctuation&&im&&!(f.clock&&f.centeredColon!==f.clock.centered)&&samplePunctuation(im,p,f))||(useRowFont&&redrawNumericLine(im,p,f,renderValue))||
    (!useRowFont&&trainedTitleRaster(im,f,renderValue))||
    (!useRowFont&&!f.charFonts?.some(Boolean)&&f.clock&&!(f.key==='statusClock'&&d.system==='iOS'&&f.centeredColon===f.clock.centered)&&p.s===f.original?wholeClock(f,renderValue):null)||
    (!useRowFont&&!f.charFonts?.some(Boolean)&&!f.textAlign?.startsWith('justify-')&&descriptionRaster(d,f,renderValue))||
@@ -906,8 +1025,10 @@ function clearSceneInk(ctx,layout){
  for(const p of layout.parts)if(p.rowErase&&p.im)restoreGradientRow(ctx,p.im,p.rowErase);
  for(const p of layout.parts){if(p.dirty&&!p.src.addedText&&!p.erasedWithRow){if(p.bubble)continue;if(p.badge){
   const b=p.src.badgeBox;ctx.fillStyle='#fff';ctx.fillRect(b.x-2,b.y-2,b.w+4,b.h+4);continue;
- }if(p.ticket&&p.im){
-  const r=p.src,x=r.x-2,y=r.y-2,w=r.w+4,h=r.h+4;
+ }
+ const verticalPadding=p.g?.sampledTimestamp?3:2;
+ if(p.ticket&&p.im){
+  const r=p.src,x=r.x-2,y=r.y-verticalPadding,w=r.w+4,h=r.h+2*verticalPadding;
   const flat=r.clearColor||flatInkBackground(p.im,r);if(flat){ctx.fillStyle=flat;ctx.fillRect(x,y,w,h);continue}
   ctx.drawImage(p.im,x,Math.max(0,y-1),w,1,x,y,w,h);
   if(p.gradient){
@@ -915,7 +1036,7 @@ function clearSceneInk(ctx,layout){
    for(let j=0;j<h;j++){ctx.globalAlpha=(j+1)/(h+1);ctx.drawImage(p.im,x,Math.min(p.im.height-1,y+h+1),w,1,x,y+j,w,1)}
    ctx.restore();
   }
- }else{ctx.fillStyle=p.bg;ctx.fillRect(p.src.x-2,p.src.y-2,p.src.w+4,p.src.h+4)}}}
+ }else{ctx.fillStyle=p.bg;ctx.fillRect(p.src.x-2,p.src.y-verticalPadding,p.src.w+4,p.src.h+2*verticalPadding)}}}
  }
 function paintRewardPills(ctx,parts){
  for(const part of parts){

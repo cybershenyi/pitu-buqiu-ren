@@ -414,7 +414,9 @@ async function classifyBillLines(d,im,lines,psdTraining){
    d.fields.push(prepare(preserveColoredInk(im,ink.field),d));
   }
  }
+ const xiaomiTimes=ali&&d.device==='小米'?await readXiaomiAlipayTimes(d,im,lines):new Set();
  for(const l of lines){
+  if(xiaomiTimes.has(l))continue;
   const date=l.text.match(/^(?:创建时间|支付时间|转账时间|交易时间)?(\d{4}(?:年\d{1,2}月\d{1,2}日|-\d{1,2}-\d{1,2}))(\d{1,2}:\d{2}:\d{2})$/);
   if(alipayDetails&&readAlipayPaymentTime(d,im,lines,l))continue;
   const receiptRow=lines.some(label=>label.text==='收款时间'&&label.x<l.x&&sameTextRow(label,l));
@@ -469,7 +471,7 @@ async function classifyBillLines(d,im,lines,psdTraining){
  if(exchange)await readExchangeFields(d,im,lines);
  if(!d.croppedBill)await detectStatusClock(d,im,lines);
 }
-const billDetailLabels=/^(创建时间|订单号|订单金额|(?:[\p{Script=Han}]{0,12}立减金?|优惠金额|优惠券|优惠|折扣)|清算机构|零钱余额|收款方式|对方账户|转账备注|标价|市场汇率|汇率|当前状态|交易状态|商品(?:说明|名称)?|商[户家](?:全称|名称|单号|订单号)|收单机构|支付方式|付款方式|收款方(?:全称|备注)|交易(?:类型|说明)|备注|付款说明|转账说明|收款时间|支付时间|交易时间|转账时间|交易单号|转账单号)$/u;
+const billDetailLabels=/^(创建时间|订单号|订单金额|(?:[\p{Script=Han}]{0,12}立减金?|优惠金额|优惠券|优惠|折扣)|清算机构|零钱余额|收款方式|对方账户|转账备注|标价|市场汇率|汇率|当前状态|交易状态|商品(?:说明|名称)?|商[户家](?:全称|名称|单号|订单号)|收单机构|支付方式|付款方式|收款方(?:全称|备注)|交易(?:类型|说明)|备注|付款说明|转账说明|收款时间|支付时间|乘车时间|交易时间|转账时间|交易单号|转账单号)$/u;
 function splitBillDetails(line,width){
  if(line.words.length<2||line.x>width*.24)return [line];
  for(let i=1;i<line.words.length;i++){
@@ -599,6 +601,48 @@ function billDigitsAgreeWithInk(im,field,text,font){
  });
 }
 
+async function readXiaomiAlipayTimes(d,im,lines){
+ const handled=new Set(),font='packmiRegular400';
+ const digits='0123456789';
+ const ready=typeof resolveLocalRenderFont==='function'
+  ?['verified','system'].includes(await resolveLocalRenderFont(font,digits))
+  :(await document.fonts.load(canvasFont(font),digits).catch(()=>[])).some(face=>face.family===font);
+ if(!ready)return handled;
+ for(const [role,key] of [['支付时间',fullPaymentKey],['乘车时间','bodyRideTime']]){
+  const label=lines.find(l=>l.text===role&&l.x<d.w*.24);
+  if(!label)continue;
+  const line=lines.find(l=>l.x>label.x+label.w&&sameTextRow(label,l)&&/^\d{4,5}[-−–—]\d{2}[-−–—]\d{2}\s*\d{2,3}:\d{2,3}:\d{2,3}$/.test(l.text));
+  const ink=line&&readInkLine(im,line,line.text,key);
+  if(!ink)continue;
+  const value=readXiaomiTimestampInk(im,ink.field,font);
+  if(!value)continue;
+  const field=prepare({...ink.field,original:value,role,font,defaultAlign:'left',
+   stableNumericRow:true,timestampSourceGaps:true},d);
+  const px=100*field.h/measure(font,value).h;
+  Object.assign(field,{font,refFont:font,px,basePx:px});
+  d.fields.push(field);handled.add(line);
+ }
+ return handled;
+}
+function readXiaomiTimestampInk(im,field,font){
+ const pattern='0000-00-00 00:00:00';
+ const {runs}=symbolInk(im,field);
+ const hyphen=i=>runs[i].bottom-runs[i].y<field.h*.25;
+ const colon=i=>runs[i].right-runs[i].x<field.h*.3;
+ if(runs.length!==18||![4,7].every(hyphen)||![12,15].every(colon))return null;
+ const glyphs=billDigitFingerprints(im,field,pattern.replace(' ',''));
+ if(glyphs?.length!==14)return null;
+ const digits=[];
+ for(const glyph of glyphs){
+  const ranked=Array.from('0123456789',digit=>({digit,error:digitFingerprintError(glyph,font,digit)}))
+   .sort((a,b)=>a.error-b.error);
+  if(ranked[0].error>.20||ranked[1].error-ranked[0].error<.012)return null;
+  digits.push(ranked[0].digit);
+ }
+ let index=0;
+ const value=pattern.replace(/0/g,()=>digits[index++]);
+ return validDay(digits.slice(0,8).join(''))&&fullPaymentParts(value)?value:null;
+}
 function readAlipayPaymentTime(d,im,lines,line){
  if(d.fields.some(f=>f.key===fullPaymentKey))return false;
  const label=lines.find(l=>l.text==='支付时间'&&l.x<line.x&&sameTextRow(l,line));

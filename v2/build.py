@@ -7,9 +7,9 @@ root=Path(__file__).resolve().parent
 here=root.parent/'desktop2'
 out=Path(sys.argv[1]);out.mkdir(parents=True,exist_ok=True)
 fixture=root/'public-sample'
-examples=[('masked-order.png','masked-order.json','遮罩字符练习.png'),
-          ('currency.png','currency.json','人民币符号练习.png'),
-          ('synthetic.png','profile.json','合成训练示例.png')]
+examples=[('payment-demo.png','payment-demo.json','支付成功弹窗练习.png'),
+          ('masked-order.png','masked-order.json','遮罩字符练习.png'),
+          ('currency.png','currency.json','人民币符号练习.png')]
 profiles={}
 startup=[]
 for filename,profile_name,display_name in examples:

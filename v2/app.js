@@ -116,7 +116,7 @@ function board(){const d=doc();if(!d)return;
  }
  };
 
- });if(previous){pane.scrollTo(...previous);matchPane(pane)}mountAiLayers(d);$('.rulerX').innerHTML=Array.from({length:28},(_,i)=>'<span style="left:'+i*80+'px">'+Math.round(i*80/zoom)+'</span>').join('');$('.rulerY').innerHTML=Array.from({length:22},(_,i)=>'<span style="top:'+i*70+'px">'+Math.round(i*70/zoom)+'</span>').join('');paint()}
+ });if(previous){pane.scrollTo(...previous);matchPane(pane)}mountAiLayers(d);renderCanvasGuides(d);$('.rulerX').innerHTML=Array.from({length:28},(_,i)=>'<span style="left:'+i*80+'px">'+Math.round(i*80/zoom)+'</span>').join('');$('.rulerY').innerHTML=Array.from({length:22},(_,i)=>'<span style="top:'+i*70+'px">'+Math.round(i*70/zoom)+'</span>').join('');paint()}
 function reveal(){requestAnimationFrame(()=>{let b=$('.hit.sel');if(!b)return;const v=$('#viewport'),r=b.getBoundingClientRect(),vr=v.getBoundingClientRect();if(r.bottom>vr.bottom-55||r.top<vr.top+20)v.scrollTop+=r.top-vr.top-v.clientHeight*.42})}
 let paintSeq=0;
 let selectedGlyph=null;
@@ -240,6 +240,28 @@ $('#dlg').addEventListener('click',e=>{
  if(e.target!==e.currentTarget)return;const r=e.currentTarget.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)e.currentTarget.close()});
 // Keep releases newest first. The first-launch dialog only shows the running build's entry.
 const releaseNotes=new Map([
+ ['2.0.16',[
+  '新增微信 iOS 深色支付成功弹窗样本，校准状态、收款方和金额，沿用原图人民币符号。',
+ ]],
+ ['2.0.15',[
+  '编辑商品说明中的文字时，保留两侧未修改的短横线。右侧横线随文字移动，保持原图宽度。',
+  '小米支付宝账单时间直接保留可复用数字的原图笔画像素。缺少的数字按原图笔画密度校准补画。',
+ ]],
+ ['2.0.14',[
+  '修复小米支付宝账单时间重绘时数字上下边缘被截掉的问题，画布与 PNG、JPEG 导出均保留原图字形边缘。',
+  '统一小米支付宝账单的付款方式和商品说明正文用字，单字替换时保留同一字段内未改字的原图笔画。',
+ ]],
+ ['2.0.13',[
+  '统一小米支付宝账单两行时间的编辑效果。同一张图优先复用原图的数字和冒号，保留笔画粗细与分隔间距。',
+ ]],
+ ['2.0.12',[
+  '改进小米支付宝账单的支付时间和乘车时间识别，编辑时保留原图的日期分隔空白和冒号间距。',
+  '可从标尺拖入参考线，拖动调整位置，双击移除。',
+ ]],
+ ['2.0.11',[
+  '修复本机装有多个同名 MiSans 字体时无法正确加载 400 字重的问题。',
+  '校准小米支付宝滴滴账单的支付时间和乘车时间，修正支付时间多读的 0，并按原图左对齐。',
+ ]],
  ['2.0.10',[
   '新增更新日志。新版首次打开时会显示本版变化，也可从欢迎页或项目主页随时回看。',
   '优化鸿蒙截图识别，结合状态栏和数字字形，减少误判为苹果设备。',
@@ -324,7 +346,8 @@ async function importFiles(files,{restoreExampleAnnotations=false}={}){
     await referenceReady;
     const hash=crypto.subtle?Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer())),n=>n.toString(16).padStart(2,'0')).join(''):null;
     try{
-     if(hash&&(restoreExampleAnnotations||trainingSamples[hash]?.manualAnnotations===true)){
+     const profile=hash&&trainingSamples[hash];
+     if(hash&&!profile?.overlayAnnotations&&(restoreExampleAnnotations||profile?.manualAnnotations===true)){
       d.importHash=hash;
       if(await applyTraining(d)){d.usedProfile=true;return}
       delete d.importHash;
@@ -346,6 +369,7 @@ async function importFiles(files,{restoreExampleAnnotations=false}={}){
      splitTransferHeading(d);d.avatarBounds||=(d.bluePayment||d.fieldLayout||d.ticketGroups&&d.app!=='支付宝'&&d.app!=='微信')?null:findBillAvatar(d,im);
     }finally{
      d.importHash=hash;
+     applyTrainingOverlay(d,hash&&trainingSamples[hash]);
      restoreRegions(d);
     }
     await ensureTrainingFonts(d,editableFields(d));

@@ -765,3 +765,56 @@ async function pickLocalFont(field,commit){
   search.oninput=filter;filter();
  }catch{note.textContent='未能读取已安装字体，可直接打开本机字体文件。'}
 }
+
+const canvasGuides=new WeakMap();
+function renderCanvasGuides(d){
+ const paper=$('#boardRow .paper');
+ if(!paper)return;
+ paper.querySelectorAll('.canvasGuide').forEach(line=>line.remove());
+ for(const guide of canvasGuides.get(d)||[]){
+  const line=document.createElement('div');
+  line.className='canvasGuide canvasGuide-'+guide.axis;
+  line.style[guide.axis==='x'?'left':'top']=pct(guide.value,guide.axis==='x'?d.w:d.h);
+  line.title='拖动参考线，双击移除';
+  line.onpointerdown=event=>dragCanvasGuide(event,guide);
+  line.ondblclick=()=>{
+   canvasGuides.set(d,canvasGuides.get(d).filter(item=>item!==guide));
+   renderCanvasGuides(d);
+  };
+  paper.append(line);
+ }
+}
+function dragCanvasGuide(event,guide){
+ const d=doc(),paper=$('#boardRow .paper');
+ if(event.button!==0||!d||!paper)return;
+ event.preventDefault();
+ event.stopPropagation();
+ let guides=canvasGuides.get(d);
+ if(!guides){guides=[];canvasGuides.set(d,guides)}
+ const existing=guides.includes(guide);
+ const original=guide.value;
+ function place(e){
+  if(e.pointerId!==event.pointerId||doc()!==d)return;
+  const bounds=paper.getBoundingClientRect(),vertical=guide.axis==='x';
+  const point=vertical?(e.clientX-bounds.left)*d.w/bounds.width:(e.clientY-bounds.top)*d.h/bounds.height;
+  if(!existing&&!guides.includes(guide))guides.push(guide);
+  guide.value=Math.max(0,Math.min(vertical?d.w:d.h,point));
+  renderCanvasGuides(d);
+ }
+ function finish(e){
+  if(e.pointerId!==event.pointerId)return;
+  if(e.type==='pointercancel'){
+   if(existing)guide.value=original;
+   else canvasGuides.set(d,guides.filter(item=>item!==guide));
+   if(doc()===d)renderCanvasGuides(d);
+  }
+  window.removeEventListener('pointermove',place);
+  window.removeEventListener('pointerup',finish);
+  window.removeEventListener('pointercancel',finish);
+ }
+ window.addEventListener('pointermove',place);
+ window.addEventListener('pointerup',finish);
+ window.addEventListener('pointercancel',finish);
+}
+$('.rulerX').onpointerdown=event=>dragCanvasGuide(event,{axis:'y'});
+$('.rulerY').onpointerdown=event=>dragCanvasGuide(event,{axis:'x'});

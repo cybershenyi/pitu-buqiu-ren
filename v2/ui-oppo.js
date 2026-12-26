@@ -240,8 +240,10 @@ async function matchDevice(d){
  recognizePageFont(d,lines);
  const families=chineseAndroidFamilies(d);
  if(!androidBrand(d)&&!families)return;
- const canFit=f=>f.font===f.refFont&&f.px===f.basePx&&f.edge===f.baseEdge&&!f.charFonts?.some(Boolean);
+ const canFit=f=>!f.timestampSourceGaps&&f.font===f.refFont&&f.px===f.basePx&&f.edge===f.baseEdge&&!f.charFonts?.some(Boolean);
  const leaders=new Map();
+ const xiaomiChinese=d.app==='支付宝'&&d.device==='小米'&&typeof resolveLocalRenderFont==='function'&&
+  ['verified','system'].includes(await resolveLocalRenderFont('packmiRegular400','支付方式商品说明收款方全称'));
  if(families){
   for(const f of lines){
    if(!f.groupKey||!canFit(f)||!/\p{Script=Han}/u.test(f.original))continue;
@@ -254,7 +256,13 @@ async function matchDevice(d){
   if(!canFit(f))continue;
   const leader=leaders.get(f.groupKey);
   if(leader===f)continue;
-  applyWeight(f,await matchAndroidField(d,f,leader?.font));
+  const billBody=xiaomiChinese&&/^(?:付款方式|支付方式|商品说明|收款方全称)(?: · |$)/.test(f.role)&&
+   /^\p{Script=Han}+$/u.test(f.original);
+  applyWeight(f,await matchAndroidField(d,f,billBody?'packmiRegular400':leader?.font));
+ }
+ const bodyReference=lines.find(f=>xiaomiBillBody(d,f)&&/^(付款方式|支付方式)$/.test(f.role));
+ if(bodyReference)for(const f of lines){
+  if(canFit(f)&&xiaomiBillBody(d,f))f.edge=f.baseEdge=bodyReference.baseEdge;
  }
  if(d.status&&d.device==='OPPO')d.status.icon=oppoStatusIcon(loadedImages.get(d.src),d.status);
 }

@@ -46,7 +46,7 @@
   "packlanPro700": {"names": ["MILanProVF", "MI Lan Pro VF"], "weight": "700"},
   "packmiMedium500": {"names": ["MiSans-Medium", "MiSans Medium"], "weight": "500"},
   "packmiNormal350": {"names": ["MiSans-Normal", "MiSans Normal"], "weight": "350"},
-  "packmiRegular400": {"names": ["MiSans-Regular", "MiSans"], "weight": "400"},
+  "packmiRegular400": {"names": ["MiSans-Regular", "MiSans"], "weight": "400", "preferredFile": "MiSans-Regular.otf", "exactFile": true},
   "packmiSemibold600": {"names": ["MiSans-Semibold", "MiSans Semibold"], "weight": "600"},
   "packvivo300": {"names": ["vivoSansSCVF", "vivo Sans SC VF"], "preferredFile": "vivoSansSCVF.ttf", "weight": "300"},
   "packvivo400": {"names": ["vivoSansSCVF", "vivo Sans SC VF"], "preferredFile": "vivoSansSCVF.ttf", "weight": "400"},

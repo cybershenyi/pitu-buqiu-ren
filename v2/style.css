@@ -545,3 +545,11 @@ dialog:has(#proofPanel){width:min(920px,94vw)}
 .releaseNotes h3{margin:0 0 6px;font-size:15px}
 .releaseNotes ul{margin:0;padding-inline-start:22px}
 .releaseNotes li+li{margin-top:5px}
+
+.rulerX,.canvasGuide-y{cursor:ns-resize;touch-action:none}
+.rulerX,.rulerY{pointer-events:auto}
+.rulerY,.canvasGuide-x{cursor:ew-resize;touch-action:none}
+.canvasGuide{position:absolute;z-index:12;background:#138ab3;background-clip:content-box}
+.canvasGuide-x{top:0;bottom:0;width:9px;margin-left:-4px;padding:0 4px}
+.canvasGuide-y{left:0;right:0;height:9px;margin-top:-4px;padding:4px 0}
+body.no-rulers .canvasGuide{display:none}

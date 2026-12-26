@@ -39,7 +39,10 @@ function layoutTicket(d,item,parts,byKey,grouped,alignmentKey){
    const f=findField(d,p.key);
    const field=f||{...p,dx:0,dy:0,edgeX:0,edgeY:0,tracking:0};
    grouped.add(p.key);
-   const change=item({...p,s:p.original},{...field,textAlign:'left',redrawLine:redrawLine||reflowBand},f?f.value:p.original,p.followGroupStart||compareBand?0:delta,!f);
+   const originalSeparator=f&&f.key!==alignmentKey&&f.groupKey&&/^商品说明(?: · |$)/.test(f.role)&&
+    /^[-‐‑‒–—−]+$/.test(p.original)&&!changed(f);
+   const change=item({...p,s:p.original},{...field,textAlign:'left',redrawLine:redrawLine||reflowBand},f?f.value:p.original,p.followGroupStart||compareBand?0:delta,!f||originalSeparator);
+   if(originalSeparator&&reflowBand)parts.at(-1).dirty=true;
    // Redrawing unchanged neighbours should not move the start of the user's edit.
    if(reflowBand||group.summary||f&&changed(f))delta+=change;
   }

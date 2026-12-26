@@ -186,6 +186,29 @@ async function applyTraining(d){
  });
  return true;
 }
+function applyTrainingOverlay(d,profile){
+ if(profile?.overlayAnnotations!==true||profile.manualAnnotations!==true)return;
+ const fields=profile.fields.filter(f=>f.x>=0&&f.y>=0&&f.x+f.w<=d.w&&f.y+f.h<=d.h);
+ if(!fields.length)return;
+ const overlaps=(a,b)=>sameTextRow(a,b)&&
+  Math.min(a.x+a.w,b.x+b.w)-Math.max(a.x,b.x)>=Math.min(a.w,b.w)*.5;
+ const shadowed=f=>fields.some(region=>region.key===f.key||overlaps(region,f));
+ const sourceGaps=new Set(d.fields.filter(f=>f.timestampSourceGaps&&
+  fields.some(raw=>raw.key===f.key&&raw.original===f.original&&raw.font===f.font&&overlaps(raw,f))).map(f=>f.key));
+ if(d.dateParts?.some(shadowed))delete d.dateParts;
+ d.fields=d.fields.filter(f=>!shadowed(f));
+ d.mainText=d.mainText.filter(f=>!shadowed(f));
+ if(d.ticketGroups)d.ticketGroups=d.ticketGroups.filter(g=>!g.parts.some(shadowed));
+ Object.assign(d,{app:profile.app,system:profile.system,device:profile.device,layout:profile.layout,
+  theme:profile.theme,restoredAnnotations:true,usedProfile:true,trainingId:d.importHash});
+ for(const raw of fields){
+  const field=prepare(raw,d);
+  const size=raw.trainedEm||100*raw.h/measure(raw.font,raw.original).h;
+  Object.assign(field,{font:raw.font,refFont:raw.font,px:size,basePx:size,color:raw.color,refColor:raw.color});
+  if(sourceGaps.has(raw.key))Object.assign(field,{timestampSourceGaps:true,sourceSlots:true});
+  d.fields.push(field);
+ }
+}
 function restoreRegions(d){
  const regions=savedRegions(d.importHash);
  if(!regions.length)return;

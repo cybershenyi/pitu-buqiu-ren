@@ -1,0 +1,57 @@
+{
+  "app": "Pitu Demo",
+  "device": "通用",
+  "system": "iOS",
+  "layout": "支付成功弹窗练习",
+  "theme": "深色",
+  "fields": [
+    {
+      "key": "bodySuccess",
+      "role": "支付状态",
+      "original": "支付成功",
+      "font": "pf",
+      "x": 330,
+      "y": 265,
+      "w": 179,
+      "h": 43,
+      "color": "#85e0bc",
+      "bg": "#2c3440",
+      "defaultAlign": "center"
+    },
+    {
+      "key": "bodyMerchant",
+      "role": "收款方",
+      "original": "演示商户",
+      "font": "pf",
+      "x": 328,
+      "y": 387,
+      "w": 182,
+      "h": 44,
+      "color": "#e6edf5",
+      "bg": "#2c3440",
+      "defaultAlign": "center"
+    },
+    {
+      "key": "amount",
+      "role": "交易金额",
+      "original": "128.40",
+      "font": "helv",
+      "x": 295,
+      "y": 561,
+      "w": 308,
+      "h": 77,
+      "color": "#e6edf5",
+      "bg": "#2c3440",
+      "defaultAlign": "center",
+      "currency": {
+        "x": 231,
+        "y": 556,
+        "w": 30,
+        "h": 44
+      }
+    }
+  ],
+  "groups": [],
+  "explicitFonts": true,
+  "manualAnnotations": true
+}
