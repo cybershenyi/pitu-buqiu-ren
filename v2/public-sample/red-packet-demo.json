@@ -1,0 +1,102 @@
+{
+  "app": "Pitu Demo",
+  "device": "通用",
+  "system": "iOS",
+  "layout": "红包账单练习",
+  "theme": "浅色",
+  "fields": [
+    {
+      "key": "amount",
+      "role": "示例金额",
+      "original": "+12.30",
+      "font": "sfText",
+      "color": "#1d3541",
+      "bg": "#ffffff",
+      "defaultAlign": "left",
+      "x": 94,
+      "y": 411,
+      "w": 218,
+      "h": 51
+    },
+    {
+      "key": "receiptPaymentDateTime",
+      "role": "收款时间",
+      "font": "sfText",
+      "color": "#1d3541",
+      "bg": "#ffffff",
+      "defaultAlign": "left",
+      "stableNumericRow": true,
+      "trainedEm": 35,
+      "original": "2030-06-08 18:24:07",
+      "x": 310,
+      "y": 561,
+      "w": 358,
+      "h": 26
+    },
+    {
+      "original": "303061824075146",
+      "x": 310,
+      "y": 676,
+      "w": 250,
+      "h": 26,
+      "key": "order",
+      "role": "交易单号",
+      "font": "sfText",
+      "color": "#1d3541",
+      "bg": "#ffffff",
+      "defaultAlign": "left",
+      "trainedEm": 35,
+      "stableNumericRow": true,
+      "wrappedRows": [
+        {
+          "original": "303061824075",
+          "x": 310,
+          "y": 676,
+          "w": 250,
+          "h": 26
+        },
+        {
+          "original": "146",
+          "x": 309,
+          "y": 731,
+          "w": 57,
+          "h": 26
+        }
+      ]
+    },
+    {
+      "original": "303061824076257",
+      "x": 310,
+      "y": 851,
+      "w": 251,
+      "h": 26,
+      "key": "merchantOrder",
+      "role": "商户单号",
+      "font": "sfText",
+      "color": "#1d3541",
+      "bg": "#ffffff",
+      "defaultAlign": "left",
+      "trainedEm": 35,
+      "stableNumericRow": true,
+      "wrappedRows": [
+        {
+          "original": "303061824076",
+          "x": 310,
+          "y": 851,
+          "w": 251,
+          "h": 26
+        },
+        {
+          "original": "257",
+          "x": 310,
+          "y": 906,
+          "w": 58,
+          "h": 26
+        }
+      ]
+    }
+  ],
+  "groups": [],
+  "explicitFonts": true,
+  "manualAnnotations": true
+}

@@ -240,6 +240,10 @@ $('#dlg').addEventListener('click',e=>{
  if(e.target!==e.currentTarget)return;const r=e.currentTarget.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)e.currentTarget.close()});
 // Keep releases newest first. The first-launch dialog only shows the running build's entry.
 const releaseNotes=new Map([
+ ['2.0.18',[
+  '校准微信 iOS 收红包账单的收款时间和跨行单号，正文数字使用 SF Pro Text。',
+  '启动时打开带演示标记的红包账单练习图。',
+ ]],
  ['2.0.16',[
   '新增微信 iOS 深色支付成功弹窗样本，校准状态、收款方和金额，沿用原图人民币符号。',
  ]],
